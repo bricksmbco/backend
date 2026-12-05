@@ -1,0 +1,35 @@
+spring:
+  application:
+    name: brick-kiln-management-test
+
+  datasource:
+    url: jdbc:h2:mem:testdb;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH
+    username: sa
+    password:
+    driver-class-name: org.h2.Driver
+
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    show-sql: false
+    properties:
+      hibernate:
+        format_sql: true
+        dialect: org.hibernate.dialect.H2Dialect
+
+  flyway:
+    enabled: false
+
+  h2:
+    console:
+      enabled: false
+
+security:
+  jwt:
+    secret: testSecretKeyForTestingOnlyMustBe256BitsOrMoreForHS256AlgorithmToWorkProperly
+    expiration: 3600000
+
+logging:
+  level:
+    com.brickkiln.management: INFO
+    org.springframework.security: INFO

@@ -1,0 +1,42 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bricks-app1
+  namespace: bricks
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: bricks-app1
+  template:
+    metadata:
+      labels:
+        app: bricks-app1
+    spec:
+      containers:
+        - name: bricks-app1
+          image: bricks-app:1.0
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8081
+          env:
+            - name: DB_URL
+              value: jdbc:postgresql://postgres-service:5432/brickdb
+            - name: DB_USERNAME
+              value: postgres
+            - name: DB_PASSWORD
+              value: postgres
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bricks-app-service
+  namespace: bricks
+spec:
+  type: NodePort
+  selector:
+    app: bricks-app1
+  ports:
+    - port: 8081
+      targetPort: 8081
+      nodePort: 30080
