@@ -1,5 +1,9 @@
 version: '3.8'
 
+# Two fully isolated Postgres instances so dev and prod can run side-by-side:
+#   dev  -> port 5432, db brick_kiln_db,   user postgres/postgres
+#   prod -> port 5433, db brick_kiln_prod, user brickprod/brickprod
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -18,5 +22,23 @@ services:
       timeout: 5s
       retries: 5
 
+  postgres-prod:
+    image: postgres:16-alpine
+    container_name: brick-kiln-postgres-prod
+    environment:
+      POSTGRES_DB: brick_kiln_prod
+      POSTGRES_USER: brickprod
+      POSTGRES_PASSWORD: brickprod
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_prod_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U brickprod -d brick_kiln_prod"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
 volumes:
   postgres_data:
+  postgres_prod_data:

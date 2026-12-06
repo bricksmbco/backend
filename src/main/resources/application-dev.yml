@@ -1,5 +1,5 @@
 server:
-  port: 8081
+  port: 8082
 
 spring:
   application:
@@ -8,7 +8,7 @@ spring:
   datasource:
     url: jdbc:postgresql://localhost:5432/brick_kiln_db
     username: postgres
-    password: adity
+    password: postgres
     driver-class-name: org.postgresql.Driver
 
   jpa:
@@ -34,3 +34,8 @@ logging:
     org.springframework.security: DEBUG
     org.hibernate.SQL: DEBUG
     com.brickkiln.management.seed: INFO
+
+# Deterministic dev-only admin password (first startup; never overwritten after).
+# Local dev only — never use in prod.
+bootstrap:
+  admin-password: Admin@123
