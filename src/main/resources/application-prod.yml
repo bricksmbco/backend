@@ -1,0 +1,52 @@
+# Production profile.
+#
+# LOCAL prod (default values when no env vars are set):
+#   backend port 8083, database brick_kiln_prod on localhost:5433 (user brickprod)
+#   -> the second Postgres in docker-compose.yml (service: postgres-prod)
+#
+# CLOUD prod (Render) overrides via env vars:
+#   PORT, DB_URL, DB_USERNAME, DB_PASSWORD, JWT_SECRET, BOOTSTRAP_ADMIN_PASSWORD
+#   The env vars always win over the defaults below.
+
+server:
+  # Render sets PORT; keep 8083 as the local default so it never collides with dev (8082).
+  port: ${PORT:8083}
+
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5433/brick_kiln_prod}
+    username: ${DB_USERNAME:brickprod}
+    password: ${DB_PASSWORD:brickprod}
+    driver-class-name: org.postgresql.Driver
+
+  jpa:
+    hibernate:
+      # Flyway owns the schema in prod. Do NOT let Hibernate generate DDL.
+      ddl-auto: none
+    show-sql: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+    open-in-view: false
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+    validate-on-migrate: true
+
+logging:
+  level:
+    root: INFO
+    com.brickkiln.management: INFO
+    # Keep SQL off in prod to avoid leaking data into logs.
+    org.hibernate.SQL: WARN
+    org.springframework.security: INFO
+
+# Initial admin password (used ONLY to create the admin account the first time).
+# For a real deploy set BOOTSTRAP_ADMIN_PASSWORD. If empty, a random password is
+# generated and printed to the startup log exactly once.
+# To give local prod the same password as dev, run with the env var set:
+#   BOOTSTRAP_ADMIN_PASSWORD=Admin@123
+bootstrap:
+  admin-password: ${BOOTSTRAP_ADMIN_PASSWORD:}

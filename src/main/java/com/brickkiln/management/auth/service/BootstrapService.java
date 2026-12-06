@@ -12,6 +12,7 @@ import com.brickkiln.management.employee.entity.Employee;
 import com.brickkiln.management.employee.repository.EmployeeRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -36,6 +37,14 @@ public class BootstrapService {
     private final RoleRepository roleRepository;
     private final EntitlementRepository entitlementRepository;
     private final PasswordEncoder passwordEncoder;
+
+    /**
+     * Optional fixed initial admin password (dev profile sets it; prod can set
+     * BOOTSTRAP_ADMIN_PASSWORD). When blank, a random password is generated
+     * and printed to the log exactly once.
+     */
+    @Value("${bootstrap.admin-password:}")
+    private String configuredAdminPassword;
 
     private static final String CHARACTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*";
     private static final int PASSWORD_LENGTH = 12;
@@ -63,7 +72,7 @@ public class BootstrapService {
             return;
         }
 
-        String rawPassword = generateSecurePassword();
+        String rawPassword = resolveInitialAdminPassword();
         Role adminRole = roleRepository.findByName("ROLE_ADMIN")
                 .orElseGet(() -> {
                     Role r = Role.builder()
@@ -126,8 +135,8 @@ public class BootstrapService {
         adminRole = roleRepository.save(adminRole);
         log.info("Bootstrap: ROLE_ADMIN created with {} entitlements", adminRole.getEntitlements().size());
 
-        // 4. Generate secure random initial password for Admin
-        String rawPassword = generateSecurePassword();
+        // 4. Use configured password if set, otherwise generate a secure random one
+        String rawPassword = resolveInitialAdminPassword();
 
         // 5. Create UserAccount for Admin
         UserAccount adminUser = UserAccount.builder()
@@ -174,6 +183,21 @@ public class BootstrapService {
             sb.append(CHARACTERS.charAt(random.nextInt(CHARACTERS.length())));
         }
         return sb.toString();
+    }
+
+    /**
+     * Prefer an explicitly configured password (dev profile, or
+     * BOOTSTRAP_ADMIN_PASSWORD in prod). Otherwise generate a random one and
+     * log it clearly so it can be retrieved.
+     */
+    private String resolveInitialAdminPassword() {
+        if (configuredAdminPassword != null && !configuredAdminPassword.isBlank()) {
+            log.info("Using configured initial admin password (bootstrap.admin-password / BOOTSTRAP_ADMIN_PASSWORD).");
+            return configuredAdminPassword;
+        }
+        String generated = generateSecurePassword();
+        log.warn("No bootstrap.admin-password configured — generated a random admin password. Retrieve it from the startup log ('INITIAL ADMIN CREDENTIALS').");
+        return generated;
     }
 
     private void printBootstrapCredentials(String username, String password, String employeeCode) {

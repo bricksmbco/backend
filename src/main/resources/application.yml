@@ -1,5 +1,6 @@
 server:
-  port: 8082
+  # Render injects PORT for its web services; keep 8082 as the local default.
+  port: ${PORT:8082}
 
 spring:
   application:
@@ -50,6 +51,12 @@ security:
   jwt:
     secret: ${JWT_SECRET:defaultSecretKeyForDevOnlyChangeInProductionMustBe256BitsOrMoreForHS256Algorithm}
     expiration: ${JWT_EXPIRATION:86400000}
+
+# Initial admin credentials (used ONLY to create the admin account on first startup;
+# afterwards the stored password is never touched). Set via env on Render, e.g.
+# BOOTSTRAP_ADMIN_PASSWORD=Admin@123. Empty => random password, printed once to logs.
+bootstrap:
+  admin-password: ${BOOTSTRAP_ADMIN_PASSWORD:}
 
 springdoc:
   api-docs:
