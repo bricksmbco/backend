@@ -23,6 +23,7 @@ import java.security.SecureRandom;
 import java.time.LocalDate;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 @Slf4j
@@ -56,6 +57,12 @@ public class BootstrapService {
 
     @Transactional
     public void ensureAdminUserExists(Employee adminEmployee) {
+        Optional<UserAccount> existing = userAccountRepository.findByUsername("admin");
+        if (existing.isPresent()) {
+            log.info("Admin account already exists — leaving credentials untouched.");
+            return;
+        }
+
         String rawPassword = generateSecurePassword();
         Role adminRole = roleRepository.findByName("ROLE_ADMIN")
                 .orElseGet(() -> {
@@ -68,7 +75,7 @@ public class BootstrapService {
                     return roleRepository.save(r);
                 });
 
-        UserAccount adminUser = userAccountRepository.findByUsername("admin").orElseGet(UserAccount::new);
+        UserAccount adminUser = new UserAccount();
         adminUser.setUsername("admin");
         adminUser.setPassword(passwordEncoder.encode(rawPassword));
         adminUser.setEnabled(true);
