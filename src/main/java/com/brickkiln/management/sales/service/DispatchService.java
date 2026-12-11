@@ -24,6 +24,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -92,6 +93,12 @@ public class DispatchService {
             throw new IllegalStateException("Cannot dispatch a cancelled order");
         }
 
+        // Cannot create dispatch if order already dispatched or delivered
+        if (order.getStatus() == SalesOrder.OrderStatus.DISPATCHED ||
+            order.getStatus() == SalesOrder.OrderStatus.COMPLETED) {
+            throw new IllegalStateException("Cannot create dispatch: order is already " + order.getStatus());
+        }
+
         // Verify stock availability before creating dispatch
         verifyAndReserveStock(request.getItems(), order.getCustomer().getId());
 
@@ -154,7 +161,8 @@ public class DispatchService {
                 SalesOrder order = dispatch.getOrder();
                 if (order.getStatus() == SalesOrder.OrderStatus.CREATED ||
                     order.getStatus() == SalesOrder.OrderStatus.CONFIRMED ||
-                    order.getStatus() == SalesOrder.OrderStatus.PARTIALLY_PAID) {
+                    order.getStatus() == SalesOrder.OrderStatus.PARTIALLY_PAID ||
+                    order.getStatus() == SalesOrder.OrderStatus.PAID) {
                     order.setStatus(SalesOrder.OrderStatus.DISPATCHED);
                     orderRepository.save(order);
                 }
@@ -165,7 +173,10 @@ public class DispatchService {
         if (status == Dispatch.DispatchStatus.DELIVERED) {
             if (dispatch.getOrder() != null) {
                 SalesOrder order = dispatch.getOrder();
-                order.setStatus(SalesOrder.OrderStatus.COMPLETED);
+                // Only mark as COMPLETED if fully paid (or no balance)
+                if (order.getBalanceAmount().compareTo(BigDecimal.ZERO) <= 0) {
+                    order.setStatus(SalesOrder.OrderStatus.COMPLETED);
+                }
                 orderRepository.save(order);
             }
         }
@@ -292,6 +303,7 @@ public class DispatchService {
                 .orderId(d.getOrder() != null ? d.getOrder().getId() : null)
                 .orderNumber(d.getOrder() != null ? d.getOrder().getOrderNumber() : null)
                 .customerId(d.getCustomer() != null ? d.getCustomer().getId() : null)
+                .customerCode(d.getCustomer() != null ? d.getCustomer().getCustomerCode() : null)
                 .customerName(d.getCustomer() != null ? d.getCustomer().getName() : null)
                 .dispatchDate(d.getDispatchDate())
                 .vehicleId(d.getVehicle() != null ? d.getVehicle().getId() : null)

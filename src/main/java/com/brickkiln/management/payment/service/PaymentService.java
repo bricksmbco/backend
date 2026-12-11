@@ -55,10 +55,13 @@ public class PaymentService {
             } else {
                 throw new IllegalArgumentException("Supplier is required for OUTGOING payments");
             }
-            if (payment.getStatus() == Payment.PaymentStatus.COMPLETED && payment.getSupplier() != null) {
+            // Only deduct balance once — do it here, not in the paymentForPurchase block below
+            if (payment.getStatus() == Payment.PaymentStatus.COMPLETED) {
                 Supplier supplier = payment.getSupplier();
-                supplier.setOpeningBalance(supplier.getOpeningBalance().subtract(payment.getAmount()));
-                supplierRepository.save(supplier);
+                if (supplier != null) {
+                    supplier.setOpeningBalance(supplier.getOpeningBalance().subtract(payment.getAmount()));
+                    supplierRepository.save(supplier);
+                }
             }
         } else {
             if (payment.getCustomerId() != null) {
@@ -88,11 +91,10 @@ public class PaymentService {
                         .orElseThrow(() -> new ResourceNotFoundException("Purchase", "id", payment.getPurchaseId()));
                 payment.setPurchase(purchase);
             }
-            if (payment.getStatus() == Payment.PaymentStatus.COMPLETED && payment.getSupplier() != null) {
-                Supplier supplier = payment.getSupplier();
-                supplier.setOpeningBalance(supplier.getOpeningBalance().subtract(payment.getAmount()));
-                supplierRepository.save(supplier);
-            }
+            // Note: Balance deduction for purchase payments is handled in the
+            // outgoing direction block above to avoid double-deduction.
+            // If this is a purchase payment that's also outgoing, the balance
+            // was already deducted in the direction block.
         }
 
         if (payment.getOrderId() != null) {
@@ -106,9 +108,26 @@ public class PaymentService {
     @Transactional
     public Payment createPayment(Payment payment) {
         Objects.requireNonNull(payment, "Payment must not be null");
+
+        // Validate direction-entity consistency at creation
+        boolean isOutgoing = payment.getDirection() == Payment.PaymentDirection.OUTGOING;
+        if (isOutgoing && payment.getSupplierId() == null && payment.getSupplier() == null) {
+            throw new IllegalArgumentException("Supplier is required for OUTGOING payments");
+        }
+        if (!isOutgoing && payment.getCustomerId() == null && payment.getCustomer() == null) {
+            throw new IllegalArgumentException("Customer is required for INCOMING payments");
+        }
+
         log.info("Creating payment: {}", payment.getPaymentNumber());
         resolveEntities(payment);
-        return repository.save(payment);
+        Payment savedPayment = repository.save(payment);
+
+        // Update order status if payment is completed on creation
+        if (savedPayment.getStatus() == Payment.PaymentStatus.COMPLETED && savedPayment.getOrder() != null) {
+            updateOrderStatusOnPayment(savedPayment.getOrder());
+        }
+
+        return savedPayment;
     }
 
     @Transactional
@@ -117,6 +136,15 @@ public class PaymentService {
         Objects.requireNonNull(updates, "Payment updates must not be null");
 
         Payment payment = getPaymentById(id);
+
+        // Validate direction-entity consistency
+        boolean isOutgoing = payment.getDirection() == Payment.PaymentDirection.OUTGOING;
+        if (isOutgoing && updates.getSupplierId() == null && updates.getSupplier() == null) {
+            throw new IllegalArgumentException("Supplier is required for OUTGOING payments");
+        }
+        if (!isOutgoing && updates.getCustomerId() == null && updates.getCustomer() == null) {
+            throw new IllegalArgumentException("Customer is required for INCOMING payments");
+        }
 
         // Validate IDs in updates
         if (updates.getSupplierId() != null) {
@@ -157,8 +185,10 @@ public class PaymentService {
         if (updates.getReferenceNumber() != null) payment.setReferenceNumber(updates.getReferenceNumber());
         if (updates.getRemarks() != null) payment.setRemarks(updates.getRemarks());
 
-        // Update supplier balance if applicable
-        if (updates.getPurchaseId() != null && payment.getStatus() == Payment.PaymentStatus.COMPLETED) {
+        // Update supplier balance if applicable — only on status change to COMPLETED
+        if (updates.getPurchaseId() != null &&
+            payment.getStatus() != updates.getStatus() &&
+            updates.getStatus() == Payment.PaymentStatus.COMPLETED) {
             CoalPurchase purchase = payment.getPurchase();
             if (purchase != null && purchase.getSupplier() != null) {
                 Supplier supplier = purchase.getSupplier();
@@ -252,7 +282,36 @@ public class PaymentService {
         Objects.requireNonNull(status, "Payment status must not be null");
         log.info("Updating payment {} status to {}", id, status);
         Payment payment = getPaymentById(id);
+
+        Payment.PaymentStatus oldStatus = payment.getStatus();
         payment.setStatus(status);
-        return repository.save(payment);
+        Payment savedPayment = repository.save(payment);
+
+        // Handle order status update if status transitioned to COMPLETED
+        if (oldStatus != Payment.PaymentStatus.COMPLETED && status == Payment.PaymentStatus.COMPLETED) {
+            if (savedPayment.getOrder() != null) {
+                updateOrderStatusOnPayment(savedPayment.getOrder());
+            }
+        }
+
+        return savedPayment;
+    }
+
+    private void updateOrderStatusOnPayment(SalesOrder order) {
+        BigDecimal totalPaid = repository.getTotalPaymentsByOrderId(order.getId());
+        if (totalPaid == null) totalPaid = BigDecimal.ZERO;
+
+        BigDecimal totalAmount = order.getTotalAmount() != null ? order.getTotalAmount() : BigDecimal.ZERO;
+        order.setAdvanceAmount(totalPaid);
+        order.setBalanceAmount(totalAmount.subtract(totalPaid).max(BigDecimal.ZERO));
+
+        if (totalPaid.compareTo(totalAmount) >= 0 && totalAmount.compareTo(BigDecimal.ZERO) > 0) {
+            log.info("Order {} fully paid. Updating status to PAID.", order.getOrderNumber());
+            order.setStatus(SalesOrder.OrderStatus.PAID);
+        } else if (totalPaid.compareTo(BigDecimal.ZERO) > 0) {
+            log.info("Order {} partially paid.", order.getOrderNumber());
+            order.setStatus(SalesOrder.OrderStatus.PARTIALLY_PAID);
+        }
+        salesOrderRepository.save(order);
     }
 }

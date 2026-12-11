@@ -4,6 +4,7 @@ import com.brickkiln.management.exception.ResourceNotFoundException;
 import com.brickkiln.management.rent.dto.CreateRentRecordRequest;
 import com.brickkiln.management.rent.dto.RentRecordResponse;
 import com.brickkiln.management.rent.dto.RentReportResponse;
+import com.brickkiln.management.rent.dto.UpdateRentRecordRequest;
 import com.brickkiln.management.rent.dto.UploadRentDocumentRequest;
 import com.brickkiln.management.rent.entity.RentDocument;
 import com.brickkiln.management.rent.entity.RentRecord;
@@ -101,6 +102,40 @@ public class RentService {
                 .build();
         record = rentRepository.save(record);
         log.info("Rent record created successfully with ID: {}", record.getId());
+        return mapToResponse(record);
+    }
+
+    @Transactional
+    public RentRecordResponse updateRentRecord(Long id, UpdateRentRecordRequest request) {
+        RentRecord record = rentRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("RentRecord", "id", id));
+
+        if (request.getRentNumber() != null) record.setRentNumber(request.getRentNumber());
+        if (request.getRentType() != null) record.setRentType(request.getRentType());
+        if (request.getOwnerName() != null) record.setOwnerName(request.getOwnerName());
+        if (request.getOwnerMobile() != null) record.setOwnerMobile(request.getOwnerMobile());
+        if (request.getOwnerAddress() != null) record.setOwnerAddress(request.getOwnerAddress());
+        if (request.getKhasra() != null) record.setKhasra(request.getKhasra());
+        if (request.getKata() != null) record.setKata(request.getKata());
+        if (request.getPlotNumber() != null) record.setPlotNumber(request.getPlotNumber());
+        if (request.getSurveyNumber() != null) record.setSurveyNumber(request.getSurveyNumber());
+        if (request.getVillage() != null) record.setVillage(request.getVillage());
+        if (request.getTaluka() != null) record.setTaluka(request.getTaluka());
+        if (request.getDistrict() != null) record.setDistrict(request.getDistrict());
+        if (request.getState() != null) record.setState(request.getState());
+        if (request.getLandArea() != null) record.setLandArea(request.getLandArea());
+        if (request.getLandAreaUnit() != null) record.setLandAreaUnit(request.getLandAreaUnit());
+        if (request.getLandType() != null) record.setLandType(request.getLandType());
+        if (request.getRentAmount() != null) record.setRentAmount(request.getRentAmount());
+        if (request.getRentPeriod() != null) record.setRentPeriod(request.getRentPeriod());
+        if (request.getValidFrom() != null) record.setValidFrom(request.getValidFrom());
+        if (request.getValidUntil() != null) record.setValidUntil(request.getValidUntil());
+        if (request.getPaymentMode() != null) record.setPaymentMode(request.getPaymentMode());
+        if (request.getReferenceNumber() != null) record.setReferenceNumber(request.getReferenceNumber());
+        if (request.getRemarks() != null) record.setRemarks(request.getRemarks());
+
+        record = rentRepository.save(record);
+        log.info("Rent record updated successfully with ID: {}", record.getId());
         return mapToResponse(record);
     }
 

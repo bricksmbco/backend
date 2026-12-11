@@ -31,6 +31,6 @@ public interface DispatchRepository extends JpaRepository<Dispatch, Long> {
            "AND d.dispatchDate >= :startDate")
     long countDeliveredSince(@Param("startDate") LocalDate startDate);
 
-    @Query(value = "SELECT COALESCE(SUM(d.items.quantity_bricks), 0) FROM dispatch d LEFT JOIN dispatch_item di ON di.dispatch_id = d.id WHERE d.status = 'DELIVERED' AND d.dispatch_date BETWEEN :start AND :end", nativeQuery = true)
+    @Query(value = "SELECT COALESCE(SUM(di.quantity_bricks), 0) FROM dispatches d LEFT JOIN dispatch_items di ON di.dispatch_id = d.id WHERE d.status = 'DELIVERED' AND d.dispatch_date BETWEEN :start AND :end", nativeQuery = true)
     Long sumDeliveredQuantity(@Param("start") LocalDate start, @Param("end") LocalDate end);
 }

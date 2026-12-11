@@ -5,6 +5,7 @@ import com.brickkiln.management.common.constants.EntitlementConstants;
 import com.brickkiln.management.rent.dto.CreateRentRecordRequest;
 import com.brickkiln.management.rent.dto.RentRecordResponse;
 import com.brickkiln.management.rent.dto.RentReportResponse;
+import com.brickkiln.management.rent.dto.UpdateRentRecordRequest;
 import com.brickkiln.management.rent.dto.UploadRentDocumentRequest;
 import com.brickkiln.management.rent.entity.RentRecord;
 import com.brickkiln.management.rent.service.RentService;
@@ -64,6 +65,16 @@ public class RentController {
     @Operation(summary = "Get rent record details by ID")
     public ResponseEntity<ApiResponse<RentRecordResponse>> getRentRecordById(@PathVariable Long id) {
         return ResponseEntity.ok(ApiResponse.success("Rent record retrieved successfully", rentService.getRentRecordById(id)));
+    }
+
+    @PutMapping("/{id}")
+    @PreAuthorize("hasAuthority('" + EntitlementConstants.EXPENSE_CREATE + "')")
+    @Operation(summary = "Update a rent record")
+    public ResponseEntity<ApiResponse<RentRecordResponse>> updateRentRecord(
+            @PathVariable Long id,
+            @Valid @RequestBody UpdateRentRecordRequest request) {
+        RentRecordResponse record = rentService.updateRentRecord(id, request);
+        return ResponseEntity.ok(ApiResponse.success("Rent record updated successfully", record));
     }
 
     @PatchMapping("/{id}/cancel")

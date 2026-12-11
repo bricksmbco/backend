@@ -43,4 +43,7 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
 
     @Query("SELECT COALESCE(SUM(p.amount), 0) FROM Payment p WHERE p.supplier.id = :supplierId")
     BigDecimal getTotalPaymentsBySupplier(@Param("supplierId") Long supplierId);
+
+    @Query("SELECT COALESCE(SUM(p.amount), 0) FROM Payment p WHERE p.order.id = :orderId AND p.status = 'COMPLETED'")
+    BigDecimal getTotalPaymentsByOrderId(@Param("orderId") Long orderId);
 }

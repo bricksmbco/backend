@@ -2,6 +2,10 @@ package com.brickkiln.management.sales.service;
 
 import com.brickkiln.management.common.PagedResponse;
 import com.brickkiln.management.exception.ResourceNotFoundException;
+import com.brickkiln.management.customer.entity.Customer;
+import com.brickkiln.management.customer.repository.CustomerRepository;
+import com.brickkiln.management.exception.ResourceNotFoundException;
+import com.brickkiln.management.sales.dto.CreateOrderRequest;
 import com.brickkiln.management.sales.entity.Dispatch;
 import com.brickkiln.management.sales.entity.SalesOrder;
 import com.brickkiln.management.sales.repository.DispatchRepository;
@@ -13,6 +17,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -24,16 +29,35 @@ public class SalesOrderService {
 
     private final SalesOrderRepository repository;
     private final DispatchRepository dispatchRepository;
+    private final CustomerRepository customerRepository;
 
     @Transactional
-    public SalesOrder createOrder(SalesOrder order) {
+    public SalesOrder createOrder(CreateOrderRequest request) {
+        Customer customer = customerRepository.findById(request.getCustomerId())
+                .orElseThrow(() -> new ResourceNotFoundException("Customer", "id", request.getCustomerId()));
+
+        if (repository.findByOrderNumber(request.getOrderNumber()).isPresent()) {
+            throw new IllegalArgumentException("Order number already exists: " + request.getOrderNumber());
+        }
+
+        BigDecimal total = request.getTotalAmount() != null ? request.getTotalAmount() : BigDecimal.ZERO;
+        SalesOrder order = SalesOrder.builder()
+                .orderNumber(request.getOrderNumber())
+                .customer(customer)
+                .orderDate(request.getOrderDate())
+                .totalAmount(total)
+                .balanceAmount(total)
+                .advanceAmount(BigDecimal.ZERO)
+                .status(SalesOrder.OrderStatus.CREATED)
+                .remarks(request.getRemarks())
+                .build();
         log.info("Creating sales order: {}", order.getOrderNumber());
         return repository.save(order);
     }
 
     @Transactional(readOnly = true)
     public SalesOrder getOrderById(Long id) {
-        return repository.findById(id)
+        return repository.findOrderById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("SalesOrder", "id", id));
     }
 
@@ -45,21 +69,21 @@ public class SalesOrderService {
 
     @Transactional(readOnly = true)
     public PagedResponse<SalesOrder> getAllOrders(Pageable pageable) {
-        Page<SalesOrder> page = repository.findAll(pageable);
+        Page<SalesOrder> page = repository.findOrdersWithDetails(pageable);
         return new PagedResponse<>(page.getContent(), page.getNumber(), page.getSize(),
                 page.getTotalElements(), page.getTotalPages(), page.isLast(), page.isFirst());
     }
 
     @Transactional(readOnly = true)
     public PagedResponse<SalesOrder> getOrdersByCustomer(Long customerId, Pageable pageable) {
-        Page<SalesOrder> page = repository.findByCustomerId(customerId, pageable);
+        Page<SalesOrder> page = repository.findByCustomerWithDetails(customerId, pageable);
         return new PagedResponse<>(page.getContent(), page.getNumber(), page.getSize(),
                 page.getTotalElements(), page.getTotalPages(), page.isLast(), page.isFirst());
     }
 
     @Transactional(readOnly = true)
     public PagedResponse<SalesOrder> getOrdersByDateRange(LocalDate startDate, LocalDate endDate, Pageable pageable) {
-        Page<SalesOrder> page = repository.findByDateRange(startDate, endDate, pageable);
+        Page<SalesOrder> page = repository.findByDateRangeWithDetails(startDate, endDate, pageable);
         return new PagedResponse<>(page.getContent(), page.getNumber(), page.getSize(),
                 page.getTotalElements(), page.getTotalPages(), page.isLast(), page.isFirst());
     }

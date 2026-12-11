@@ -34,7 +34,7 @@ public class InventoryStockService {
 
     @Transactional(readOnly = true)
     public PagedResponse<InventoryStock> listAll(Pageable pageable) {
-        Page<InventoryStock> page = stockRepository.findAll(pageable);
+        Page<InventoryStock> page = stockRepository.findAllWithDetails(pageable);
         return new PagedResponse<>(page.getContent(), page.getNumber(), page.getSize(),
                 page.getTotalElements(), page.getTotalPages(), page.isLast(), page.isFirst());
     }

@@ -9,8 +9,10 @@ import com.brickkiln.management.sales.service.DispatchService;
 import com.brickkiln.management.sales.service.SalesOrderService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
@@ -45,6 +47,14 @@ public class SalesOrderController {
     @GetMapping("/{id}")
     public ResponseEntity<ApiResponse<SalesOrder>> getById(@PathVariable Long id) {
         return ResponseEntity.ok(ApiResponse.success(orderService.getOrderById(id)));
+    }
+
+    @Operation(summary = "Create a new sales order")
+    @PreAuthorize("hasAuthority('" + EntitlementConstants.ORDER_CREATE + "')")
+    @PostMapping
+    public ResponseEntity<ApiResponse<SalesOrder>> createOrder(
+            @Valid @RequestBody com.brickkiln.management.sales.dto.CreateOrderRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success(orderService.createOrder(request)));
     }
 
     @Operation(summary = "Update order status")

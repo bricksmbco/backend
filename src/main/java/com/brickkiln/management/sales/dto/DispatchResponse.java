@@ -19,6 +19,7 @@ public class DispatchResponse {
     private Long orderId;
     private String orderNumber;
     private Long customerId;
+    private String customerCode;
     private String customerName;
     private LocalDate dispatchDate;
     private Long vehicleId;
