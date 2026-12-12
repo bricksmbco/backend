@@ -4,6 +4,7 @@ import com.brickkiln.management.common.BaseEntity;
 import com.brickkiln.management.product.entity.Product;
 import jakarta.persistence.*;
 import lombok.*;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import java.math.BigDecimal;
 
@@ -14,6 +15,7 @@ public class SalesOrderItem extends BaseEntity {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "order_id", nullable = false)
+    @JsonIgnore
     private SalesOrder order;
 
     @ManyToOne(fetch = FetchType.LAZY)
