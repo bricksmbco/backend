@@ -37,9 +37,22 @@ public class SalesOrderController {
     @GetMapping
     public ResponseEntity<ApiResponse<PagedResponse<SalesOrder>>> getAll(
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size) {
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) String search) {
         Pageable pageable = PageRequest.of(page, size);
+        if (search != null && !search.isBlank()) {
+            return ResponseEntity.ok(ApiResponse.success(
+                    orderService.searchOrders(search, null, null, page, size)));
+        }
         return ResponseEntity.ok(ApiResponse.success(orderService.getAllOrders(pageable)));
+    }
+
+    @Operation(summary = "Delete an order")
+    @PreAuthorize("hasAuthority('" + EntitlementConstants.ORDER_UPDATE + "')")
+    @DeleteMapping("/{id}")
+    public ResponseEntity<ApiResponse<Void>> deleteOrder(@PathVariable Long id) {
+        orderService.deleteOrder(id);
+        return ResponseEntity.ok(ApiResponse.success("Order deleted successfully", null));
     }
 
     @Operation(summary = "Get order by ID")

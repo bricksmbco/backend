@@ -19,6 +19,9 @@ public interface DispatchRepository extends JpaRepository<Dispatch, Long> {
     @Query("SELECT d FROM Dispatch d WHERE d.order.id = :orderId")
     Page<Dispatch> findByOrderId(@Param("orderId") Long orderId, Pageable pageable);
 
+    @Query("SELECT COUNT(d) FROM Dispatch d WHERE d.order.id = :orderId")
+    long countByOrderId(@Param("orderId") Long orderId);
+
     @Query("SELECT d FROM Dispatch d WHERE d.dispatchDate BETWEEN :startDate AND :endDate")
     Page<Dispatch> findByDateRange(@Param("startDate") LocalDate startDate,
                                    @Param("endDate") LocalDate endDate,

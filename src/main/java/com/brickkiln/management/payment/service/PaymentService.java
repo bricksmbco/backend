@@ -4,6 +4,7 @@ import com.brickkiln.management.coal.entity.CoalPurchase;
 import com.brickkiln.management.coal.repository.CoalPurchaseRepository;
 import com.brickkiln.management.customer.entity.Customer;
 import com.brickkiln.management.customer.repository.CustomerRepository;
+import com.brickkiln.management.exception.DuplicateResourceException;
 import com.brickkiln.management.exception.ResourceNotFoundException;
 import com.brickkiln.management.payment.entity.Payment;
 import com.brickkiln.management.payment.repository.PaymentRepository;
@@ -118,8 +119,28 @@ public class PaymentService {
             throw new IllegalArgumentException("Customer is required for INCOMING payments");
         }
 
+        // Check for duplicate payment number
+        if (payment.getPaymentNumber() != null) {
+            repository.findByPaymentNumber(payment.getPaymentNumber())
+                    .ifPresent(p -> {
+                        throw new DuplicateResourceException("Payment", "paymentNumber", payment.getPaymentNumber());
+                    });
+        }
+
         log.info("Creating payment: {}", payment.getPaymentNumber());
         resolveEntities(payment);
+
+        // Validate that payment customer matches order customer (for INCOMING payments with order)
+        if (!isOutgoing && payment.getOrder() != null && payment.getCustomer() != null) {
+            Long orderCustomerId = payment.getOrder().getCustomer().getId();
+            Long paymentCustomerId = payment.getCustomer().getId();
+            if (!orderCustomerId.equals(paymentCustomerId)) {
+                throw new IllegalArgumentException(
+                    String.format("Payment customer (%d) does not match order customer (%d)",
+                        paymentCustomerId, orderCustomerId));
+            }
+        }
+
         Payment savedPayment = repository.save(payment);
 
         // Update order status if payment is completed on creation
@@ -177,7 +198,16 @@ public class PaymentService {
         }
 
         // Update simple fields
-        if (updates.getPaymentNumber() != null) payment.setPaymentNumber(updates.getPaymentNumber());
+        if (updates.getPaymentNumber() != null) {
+            // Check for duplicate payment number (excluding current payment)
+            if (!updates.getPaymentNumber().equals(payment.getPaymentNumber())) {
+                repository.findByPaymentNumber(updates.getPaymentNumber())
+                        .ifPresent(p -> {
+                            throw new DuplicateResourceException("Payment", "paymentNumber", updates.getPaymentNumber());
+                        });
+            }
+            payment.setPaymentNumber(updates.getPaymentNumber());
+        }
         if (updates.getPaymentDate() != null) payment.setPaymentDate(updates.getPaymentDate());
         if (updates.getAmount() != null) payment.setAmount(updates.getAmount());
         if (updates.getPaymentMode() != null) payment.setPaymentMode(updates.getPaymentMode());

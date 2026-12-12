@@ -41,7 +41,7 @@ public class InventoryStockService {
 
     @Transactional(readOnly = true)
     public InventoryStock getById(Long id) {
-        return stockRepository.findById(id)
+        return stockRepository.findByIdWithDetails(id)
                 .orElseThrow(() -> new ResourceNotFoundException("InventoryStock", "id", id));
     }
 

@@ -4,6 +4,8 @@ import com.brickkiln.management.common.BaseEntity;
 import jakarta.persistence.*;
 import lombok.*;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -35,5 +37,6 @@ public class Product extends BaseEntity {
 
     @OneToMany(mappedBy = "product", cascade = CascadeType.ALL, fetch = FetchType.LAZY, orphanRemoval = true)
     @Builder.Default
+    @JsonIgnore // Breaks the Product <-> ProductPrice JSON cycle; prices are exposed via /api/products/{id}/prices
     private List<ProductPrice> prices = new ArrayList<>();
 }

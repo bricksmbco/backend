@@ -1,6 +1,7 @@
 package com.brickkiln.management.product.entity;
 
 import com.brickkiln.management.common.BaseEntity;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -18,6 +19,7 @@ public class ProductPrice extends BaseEntity {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "product_id", nullable = false)
+    @JsonIgnore
     private Product product;
 
     @Column(name = "price_per_trolley", nullable = false, precision = 12, scale = 2)

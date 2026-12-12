@@ -3,6 +3,7 @@ package com.brickkiln.management.sales.service;
 import com.brickkiln.management.common.PagedResponse;
 import com.brickkiln.management.exception.ResourceNotFoundException;
 import com.brickkiln.management.inventory.entity.InventoryLocation;
+import com.brickkiln.management.inventory.entity.InventoryStock;
 import com.brickkiln.management.inventory.repository.InventoryLocationRepository;
 import com.brickkiln.management.inventory.repository.InventoryStockRepository;
 import com.brickkiln.management.product.entity.Product;
@@ -28,6 +29,8 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -99,8 +102,8 @@ public class DispatchService {
             throw new IllegalStateException("Cannot create dispatch: order is already " + order.getStatus());
         }
 
-        // Verify stock availability before creating dispatch
-        verifyAndReserveStock(request.getItems(), order.getCustomer().getId());
+        // Verify and atomically reserve stock (row-level lock) before creating dispatch
+        reserveStockForDispatch(request.getItems());
 
         Dispatch dispatch = Dispatch.builder()
                 .dispatchNumber(generateDispatchNumber())
@@ -227,16 +230,29 @@ public class DispatchService {
                 .orElseThrow(() -> new ResourceNotFoundException("Dispatch", "id", id));
     }
 
-    private void verifyAndReserveStock(List<CreateDispatchRequest.DispatchItemRequest> items, Long customerId) {
+    private void reserveStockForDispatch(List<CreateDispatchRequest.DispatchItemRequest> items) {
+        // Group requests by (productId, locationId) to lock each row only once, in a consistent order
+        // to avoid deadlocks
+        Map<String, Long> requested = new TreeMap<>();
         for (CreateDispatchRequest.DispatchItemRequest item : items) {
-            Long available = stockRepository.findAvailableStockForProduct(item.getProductId())
-                    .stream()
-                    .mapToLong(s -> s.getQuantityBricks())
-                    .sum();
-            if (available < item.getQuantityBricks()) {
-                throw new IllegalStateException(
-                        String.format("Insufficient stock for product %d: available=%d, requested=%d",
-                                item.getProductId(), available, item.getQuantityBricks()));
+            String key = item.getProductId() + "-" + item.getLocationId();
+            requested.merge(key, item.getQuantityBricks(), Long::sum);
+        }
+
+        for (Map.Entry<String, Long> entry : requested.entrySet()) {
+            String[] parts = entry.getKey().split("-");
+            Long productId = Long.valueOf(parts[0]);
+            Long locationId = Long.valueOf(parts[1]);
+            long needed = entry.getValue();
+
+            InventoryStock stock = stockRepository.findByProductIdAndLocationIdForUpdate(productId, locationId)
+                    .orElseThrow(() -> new IllegalStateException(
+                            String.format("No stock record found for product %d at location %d", productId, locationId)));
+
+            if (stock.getQuantityBricks() < needed) {
+                throw new IllegalStateException(String.format(
+                        "Insufficient stock for product %d at location %d: available=%d, requested=%d",
+                        productId, locationId, stock.getQuantityBricks(), needed));
             }
         }
     }
