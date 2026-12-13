@@ -24,7 +24,6 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -53,9 +52,12 @@ public class SalesOrderService {
                 Product product = productRepository.findById(itemReq.getProductId())
                         .orElseThrow(() -> new ResourceNotFoundException("Product", "id", itemReq.getProductId()));
 
-                BigDecimal amount = itemReq.getRatePerTrolley().multiply(
-                        BigDecimal.valueOf(itemReq.getQuantityTrolleys() != null ? itemReq.getQuantityTrolleys().longValue() : itemReq.getQuantityBricks())
-                );
+                // amount = ratePerTrolley x trolleys, where trolleys = bricks / bricksPerTrolley
+                int bricksPerTrolley = product.getBricksPerTrolley() != null ? product.getBricksPerTrolley() : 1500;
+                BigDecimal trolleyQty = itemReq.getQuantityTrolleys() != null
+                        ? BigDecimal.valueOf(itemReq.getQuantityTrolleys().longValue())
+                        : BigDecimal.valueOf(itemReq.getQuantityBricks()).divide(BigDecimal.valueOf(bricksPerTrolley), 6, java.math.RoundingMode.HALF_UP);
+                BigDecimal amount = itemReq.getRatePerTrolley().multiply(trolleyQty);
 
                 SalesOrderItem item = SalesOrderItem.builder()
                         .product(product)
@@ -196,18 +198,10 @@ public class SalesOrderService {
     public PagedResponse<SalesOrder> searchOrders(String query, LocalDate from, LocalDate to, int page, int size) {
         Pageable pageable = org.springframework.data.domain.PageRequest.of(page, size);
         if (query != null && !query.isBlank()) {
-            List<SalesOrder> results = repository.findAll().stream()
-                    .filter(o -> o.getOrderNumber().toLowerCase().contains(query.toLowerCase())
-                            || (o.getCustomer() != null && o.getCustomer().getName().toLowerCase().contains(query.toLowerCase())))
-                    .skip((long) page * size)
-                    .limit(size)
-                    .collect(Collectors.toList());
-            long total = repository.findAll().stream()
-                    .filter(o -> o.getOrderNumber().toLowerCase().contains(query.toLowerCase())
-                            || (o.getCustomer() != null && o.getCustomer().getName().toLowerCase().contains(query.toLowerCase())))
-                    .count();
-            return new PagedResponse<>(results, page, size, total, (int) Math.ceil((double) total / size),
-                    page * size >= total, page == 0);
+            Page<SalesOrder> results = repository.searchWithDetails(query.trim(), pageable);
+            return new PagedResponse<>(results.getContent(), page, size,
+                    results.getTotalElements(), results.getTotalPages(),
+                    results.isLast(), results.isFirst());
         }
         return getOrdersByDateRange(from, to, pageable);
     }
