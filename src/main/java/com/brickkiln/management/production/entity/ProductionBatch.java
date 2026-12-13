@@ -20,6 +20,9 @@ public class ProductionBatch extends BaseEntity {
     @Column(name = "raw_brick_quantity", nullable = false)
     private Long rawBrickQuantity;
 
+    @Column(name = "produced_quantity")
+    private Long producedQuantity;
+
     @Column(name = "production_location", length = 200)
     private String productionLocation;
 

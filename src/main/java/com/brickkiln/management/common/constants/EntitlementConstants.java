@@ -60,4 +60,15 @@ public final class EntitlementConstants {
 
     // Production-related constants
     public static final String PRODUCTION_VIEW = "PRODUCTION_VIEW";
+    public static final String PRODUCTION_CREATE = "PRODUCTION_CREATE";
+    public static final String PRODUCTION_UPDATE = "PRODUCTION_UPDATE";
+    public static final String PRODUCTION_DELETE = "PRODUCTION_DELETE";
+
+    // Inventory-related constants
+    public static final String INVENTORY_VIEW = "INVENTORY_VIEW";
+    public static final String INVENTORY_CREATE = "INVENTORY_CREATE";
+    public static final String INVENTORY_UPDATE = "INVENTORY_UPDATE";
+    public static final String INVENTORY_DELETE = "INVENTORY_DELETE";
+    public static final String INVENTORY_ADJUST = "INVENTORY_ADJUST";
+    public static final String INVENTORY_TRANSFER = "INVENTORY_TRANSFER";
 }
