@@ -152,46 +152,13 @@ public class SalesOrderService {
         log.info("Updating order {} status to {}", id, status);
         SalesOrder order = getOrderById(id);
 
-        // Validate transition
-        if (!canTransition(order.getStatus(), status)) {
+        // Validate transition (single machine definition lives on the entity)
+        if (!SalesOrder.canTransition(order.getStatus(), status)) {
             throw new IllegalStateException("Cannot transition from " + order.getStatus() + " to " + status);
         }
 
         order.setStatus(status);
         return repository.save(order);
-    }
-
-    private boolean canTransition(SalesOrder.OrderStatus from, SalesOrder.OrderStatus to) {
-        // Allowed transitions
-        if (from == SalesOrder.OrderStatus.CREATED) {
-            return to == SalesOrder.OrderStatus.CONFIRMED
-                || to == SalesOrder.OrderStatus.PARTIALLY_PAID
-                || to == SalesOrder.OrderStatus.PAID
-                || to == SalesOrder.OrderStatus.CANCELLED;
-        }
-        if (from == SalesOrder.OrderStatus.CONFIRMED) {
-            return to == SalesOrder.OrderStatus.PARTIALLY_PAID
-                || to == SalesOrder.OrderStatus.PAID
-                || to == SalesOrder.OrderStatus.DISPATCHED
-                || to == SalesOrder.OrderStatus.CANCELLED;
-        }
-        if (from == SalesOrder.OrderStatus.PARTIALLY_PAID) {
-            return to == SalesOrder.OrderStatus.PAID
-                || to == SalesOrder.OrderStatus.DISPATCHED
-                || to == SalesOrder.OrderStatus.CANCELLED;
-        }
-        if (from == SalesOrder.OrderStatus.PAID) {
-            return to == SalesOrder.OrderStatus.DISPATCHED
-                || to == SalesOrder.OrderStatus.CANCELLED;
-        }
-        if (from == SalesOrder.OrderStatus.DISPATCHED) {
-            return to == SalesOrder.OrderStatus.COMPLETED
-                || to == SalesOrder.OrderStatus.CANCELLED;
-        }
-        if (from == SalesOrder.OrderStatus.COMPLETED || from == SalesOrder.OrderStatus.CANCELLED) {
-            return false; // Terminal states
-        }
-        return false;
     }
 
     @Transactional(readOnly = true)
