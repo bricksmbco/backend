@@ -131,6 +131,13 @@ public class CapitalInvestmentController {
                 .body(pdf);
     }
 
+    @Operation(summary = "List all capital investments")
+    @GetMapping("/investments")
+    public ResponseEntity<ApiResponse<PagedResponse<CapitalInvestmentResponse>>> investments(
+            @PageableDefault(size = 20) Pageable pageable) {
+        return ResponseEntity.ok(ApiResponse.success(service.getAll(pageable)));
+    }
+
     @PostMapping("/{year}/notifications")
     @PreAuthorize("hasAuthority('" + EntitlementConstants.CUSTOMER_UPDATE + "')")
     @Operation(summary = "Send notifications for pending payments in a year")

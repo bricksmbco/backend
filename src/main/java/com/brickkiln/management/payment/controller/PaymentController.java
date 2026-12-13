@@ -161,6 +161,8 @@ public class PaymentController {
         return PaymentResponse.builder()
                 .id(payment.getId())
                 .paymentNumber(payment.getPaymentNumber())
+                .customerId(payment.getCustomerId())
+                .orderId(payment.getOrderId())
                 .customerCode(payment.getCustomer() != null ? payment.getCustomer().getCustomerCode() : null)
                 .customerName(payment.getCustomer() != null ? payment.getCustomer().getName() : null)
                 .orderNumber(payment.getOrder() != null ? payment.getOrder().getOrderNumber() : null)

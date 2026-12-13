@@ -159,7 +159,7 @@ public class ReportController {
 
     @Operation(summary = "Profit & loss report")
     @PreAuthorize("hasAuthority('REPORT_VIEW')")
-    @GetMapping("/profit-loss")
+    @GetMapping({"/profit-loss", "/profit"})
     public ResponseEntity<ApiResponse<Map<String, Object>>> profitLossReport(
             @RequestParam LocalDate start,
             @RequestParam LocalDate end) {

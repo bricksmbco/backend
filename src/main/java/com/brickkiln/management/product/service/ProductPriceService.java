@@ -41,15 +41,18 @@ public class ProductPriceService {
             throw new BusinessException("Effective from date must be before effective to date");
         }
 
-        // Check for overlapping date ranges
-        List<ProductPrice> overlapping = productPriceRepository.findOverlappingPrices(
-                productId,
-                request.getEffectiveFrom(),
-                request.getEffectiveTo(),
-                null
-        );
-
-        if (!overlapping.isEmpty()) {
+        // Check for overlapping date ranges. Done in Java rather than a single
+        // JPQL: the previous query used ":param IS NULL OR col <> :param"
+        // patterns that PostgreSQL cannot type-infer, so it threw
+        // "could not determine data type of parameter" whenever effectiveTo
+        // was involved. effectiveFrom is never null; effectiveTo null == open-ended.
+        List<ProductPrice> existing =
+                productPriceRepository.findByProductIdOrderByEffectiveFromDesc(productId);
+        boolean overlap = existing.stream()
+                .anyMatch(p -> overlaps(
+                        request.getEffectiveFrom(), request.getEffectiveTo(),
+                        p.getEffectiveFrom(), p.getEffectiveTo()));
+        if (overlap) {
             throw new BusinessException("Price date range overlaps with existing price entry");
         }
 
@@ -79,15 +82,17 @@ public class ProductPriceService {
             throw new BusinessException("Effective from date must be before effective to date");
         }
 
-        // Check for overlapping date ranges (excluding current price)
-        List<ProductPrice> overlapping = productPriceRepository.findOverlappingPrices(
-                price.getProduct().getId(),
-                request.getEffectiveFrom(),
-                request.getEffectiveTo(),
-                priceId
-        );
-
-        if (!overlapping.isEmpty()) {
+        // Check for overlapping date ranges, excluding the price being updated.
+        // Same rationale as addPrice: the JPQL version was not null-safe on
+        // PostgreSQL and threw "could not determine data type of parameter".
+        List<ProductPrice> existing =
+                productPriceRepository.findByProductIdOrderByEffectiveFromDesc(price.getProduct().getId());
+        boolean overlap = existing.stream()
+                .filter(p -> !p.getId().equals(priceId))
+                .anyMatch(p -> overlaps(
+                        request.getEffectiveFrom(), request.getEffectiveTo(),
+                        p.getEffectiveFrom(), p.getEffectiveTo()));
+        if (overlap) {
             throw new BusinessException("Price date range overlaps with existing price entry");
         }
 
@@ -99,6 +104,27 @@ public class ProductPriceService {
         log.info("Price updated successfully: {}", priceId);
 
         return mapToResponse(price);
+    }
+
+    /**
+     * True when two price date-ranges overlap. A null "to" date means the
+     * price is open-ended (still in effect). effectiveFrom is always present.
+     */
+    private boolean overlaps(LocalDate aFrom, LocalDate aTo, LocalDate bFrom, LocalDate bTo) {
+        // Two half-open/overlapping intervals [aFrom, aTo] and [bFrom, bTo]
+        // overlap when each starts on-or-before the other ends.
+        boolean aBeforeB = aFrom.isBefore(bFrom);
+        boolean bBeforeA = bFrom.isBefore(aFrom);
+        // If the ranges share a start date, they overlap.
+        if (!aBeforeB && !bBeforeA) {
+            return true;
+        }
+        // a starts before b: overlap if a ends on-or-after b starts
+        if (aBeforeB) {
+            return aTo == null || !aTo.isBefore(bFrom);
+        }
+        // b starts before a: overlap if b ends on-or-after a starts
+        return bTo == null || !bTo.isBefore(aFrom);
     }
 
     @Transactional(readOnly = true)

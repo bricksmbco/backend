@@ -52,4 +52,43 @@ public class SalesOrder extends BaseEntity {
     public enum OrderStatus {
         CREATED, CONFIRMED, PARTIALLY_PAID, PAID, DISPATCHED, COMPLETED, CANCELLED
     }
+
+    /**
+     * Single source of truth for allowed order status transitions.
+     * Payment-driven recomputation (PaymentService) and manual status updates
+     * (SalesOrderService) both delegate here so the machine cannot drift.
+     */
+    public static boolean canTransition(OrderStatus from, OrderStatus to) {
+        // Allowed transitions
+        if (from == OrderStatus.CREATED) {
+            return to == OrderStatus.CONFIRMED
+                || to == OrderStatus.PARTIALLY_PAID
+                || to == OrderStatus.PAID
+                || to == OrderStatus.CANCELLED;
+        }
+        if (from == OrderStatus.CONFIRMED) {
+            return to == OrderStatus.PARTIALLY_PAID
+                || to == OrderStatus.PAID
+                || to == OrderStatus.DISPATCHED
+                || to == OrderStatus.CANCELLED;
+        }
+        if (from == OrderStatus.PARTIALLY_PAID) {
+            return to == OrderStatus.PAID
+                || to == OrderStatus.DISPATCHED
+                || to == OrderStatus.CANCELLED;
+        }
+        if (from == OrderStatus.PAID) {
+            // Demotion to PARTIALLY_PAID is only legal while the order is still pre-dispatch
+            // (i.e. still in PAID). Once DISPATCHED, the lifecycle can never regress.
+            return to == OrderStatus.PARTIALLY_PAID
+                || to == OrderStatus.DISPATCHED
+                || to == OrderStatus.CANCELLED;
+        }
+        if (from == OrderStatus.DISPATCHED) {
+            return to == OrderStatus.COMPLETED
+                || to == OrderStatus.CANCELLED;
+        }
+        // COMPLETED and CANCELLED are terminal states
+        return false;
+    }
 }

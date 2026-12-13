@@ -71,7 +71,7 @@ class ProductPriceServiceTest {
                 .build();
 
         when(productRepository.findById(1L)).thenReturn(Optional.of(product));
-        when(productPriceRepository.findOverlappingPrices(eq(1L), any(LocalDate.class), any(), any()))
+        when(productPriceRepository.findByProductIdOrderByEffectiveFromDesc(1L))
                 .thenReturn(Collections.emptyList());
         when(productPriceRepository.save(any(ProductPrice.class))).thenReturn(productPrice);
 
@@ -109,7 +109,7 @@ class ProductPriceServiceTest {
                 .build();
 
         when(productRepository.findById(1L)).thenReturn(Optional.of(product));
-        when(productPriceRepository.findOverlappingPrices(eq(1L), any(LocalDate.class), any(), any()))
+        when(productPriceRepository.findByProductIdOrderByEffectiveFromDesc(1L))
                 .thenReturn(List.of(productPrice));
 
         assertThrows(BusinessException.class, () -> {
@@ -128,8 +128,8 @@ class ProductPriceServiceTest {
                 .build();
 
         when(productPriceRepository.findById(10L)).thenReturn(Optional.of(productPrice));
-        when(productPriceRepository.findOverlappingPrices(eq(1L), any(LocalDate.class), any(), eq(10L)))
-                .thenReturn(Collections.emptyList());
+        when(productPriceRepository.findByProductIdOrderByEffectiveFromDesc(1L))
+                .thenReturn(List.of(productPrice)); // the price being updated is excluded from the overlap check
         when(productPriceRepository.save(any(ProductPrice.class))).thenReturn(productPrice);
 
         ProductPriceResponse response = productPriceService.updatePrice(10L, request);

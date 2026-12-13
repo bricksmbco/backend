@@ -19,6 +19,9 @@ public interface DispatchRepository extends JpaRepository<Dispatch, Long> {
     @Query("SELECT d FROM Dispatch d WHERE d.order.id = :orderId")
     Page<Dispatch> findByOrderId(@Param("orderId") Long orderId, Pageable pageable);
 
+    @Query("SELECT COUNT(d) FROM Dispatch d WHERE d.order.id = :orderId")
+    long countByOrderId(@Param("orderId") Long orderId);
+
     @Query("SELECT d FROM Dispatch d WHERE d.dispatchDate BETWEEN :startDate AND :endDate")
     Page<Dispatch> findByDateRange(@Param("startDate") LocalDate startDate,
                                    @Param("endDate") LocalDate endDate,
@@ -31,6 +34,6 @@ public interface DispatchRepository extends JpaRepository<Dispatch, Long> {
            "AND d.dispatchDate >= :startDate")
     long countDeliveredSince(@Param("startDate") LocalDate startDate);
 
-    @Query(value = "SELECT COALESCE(SUM(d.items.quantity_bricks), 0) FROM dispatch d LEFT JOIN dispatch_item di ON di.dispatch_id = d.id WHERE d.status = 'DELIVERED' AND d.dispatch_date BETWEEN :start AND :end", nativeQuery = true)
+    @Query(value = "SELECT COALESCE(SUM(di.quantity_bricks), 0) FROM dispatches d LEFT JOIN dispatch_items di ON di.dispatch_id = d.id WHERE d.status = 'DELIVERED' AND d.dispatch_date BETWEEN :start AND :end", nativeQuery = true)
     Long sumDeliveredQuantity(@Param("start") LocalDate start, @Param("end") LocalDate end);
 }

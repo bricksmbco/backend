@@ -4,6 +4,8 @@ import com.brickkiln.management.common.ApiResponse;
 import com.brickkiln.management.common.PagedResponse;
 import com.brickkiln.management.inventory.entity.InventoryLocation;
 import com.brickkiln.management.inventory.entity.InventoryStock;
+import com.brickkiln.management.inventory.entity.InventoryTransaction;
+import com.brickkiln.management.inventory.repository.InventoryTransactionRepository;
 import com.brickkiln.management.inventory.service.InventoryLocationService;
 import com.brickkiln.management.inventory.service.InventoryStockService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -23,10 +25,14 @@ public class InventoryController {
 
     private final InventoryStockService stockService;
     private final InventoryLocationService locationService;
+    private final InventoryTransactionRepository transactionRepository;
 
-    public InventoryController(InventoryStockService stockService, InventoryLocationService locationService) {
+    public InventoryController(InventoryStockService stockService,
+                               InventoryLocationService locationService,
+                               InventoryTransactionRepository transactionRepository) {
         this.stockService = stockService;
         this.locationService = locationService;
+        this.transactionRepository = transactionRepository;
     }
 
     @Operation(summary = "List all inventory stocks")
@@ -110,5 +116,11 @@ public class InventoryController {
     @GetMapping("/stats/low-stock-count")
     public ResponseEntity<ApiResponse<Long>> lowStockCount() {
         return ResponseEntity.ok(ApiResponse.success(stockService.countLowStockItems()));
+    }
+
+    @Operation(summary = "Inventory transactions")
+    @GetMapping("/transactions")
+    public ResponseEntity<ApiResponse<List<InventoryTransaction>>> transactions() {
+        return ResponseEntity.ok(ApiResponse.success(transactionRepository.findAllWithDetails()));
     }
 }

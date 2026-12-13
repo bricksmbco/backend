@@ -17,6 +17,8 @@ public class PaymentResponse {
 
     private Long id;
     private String paymentNumber;
+    private Long customerId;
+    private Long orderId;
     private String customerCode;
     private String customerName;
     private String orderNumber;

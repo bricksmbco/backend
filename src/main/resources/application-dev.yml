@@ -8,7 +8,7 @@ spring:
   datasource:
     url: jdbc:postgresql://localhost:5432/brick_kiln_db
     username: postgres
-    password: postgres
+    password: adity
     driver-class-name: org.postgresql.Driver
 
   jpa:

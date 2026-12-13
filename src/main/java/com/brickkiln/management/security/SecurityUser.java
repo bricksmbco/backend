@@ -27,8 +27,13 @@ public class SecurityUser implements UserDetails {
         Set<GrantedAuthority> authorities = new HashSet<>();
 
         for (Role role : userAccount.getRoles()) {
-            for (Entitlement entitlement : role.getEntitlements()) {
-                authorities.add(new SimpleGrantedAuthority(entitlement.getCode()));
+            if (role.isActive()) {
+                // Grant the role name itself so hasRole()/hasAnyRole() checks work
+                // (e.g. hasAnyRole('ADMIN') matches authority ROLE_ADMIN).
+                authorities.add(new SimpleGrantedAuthority(role.getName()));
+                for (Entitlement entitlement : role.getEntitlements()) {
+                    authorities.add(new SimpleGrantedAuthority(entitlement.getCode()));
+                }
             }
         }
 

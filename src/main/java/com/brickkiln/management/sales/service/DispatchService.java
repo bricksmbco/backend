@@ -3,6 +3,7 @@ package com.brickkiln.management.sales.service;
 import com.brickkiln.management.common.PagedResponse;
 import com.brickkiln.management.exception.ResourceNotFoundException;
 import com.brickkiln.management.inventory.entity.InventoryLocation;
+import com.brickkiln.management.inventory.entity.InventoryStock;
 import com.brickkiln.management.inventory.repository.InventoryLocationRepository;
 import com.brickkiln.management.inventory.repository.InventoryStockRepository;
 import com.brickkiln.management.product.entity.Product;
@@ -24,9 +25,12 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -92,8 +96,14 @@ public class DispatchService {
             throw new IllegalStateException("Cannot dispatch a cancelled order");
         }
 
-        // Verify stock availability before creating dispatch
-        verifyAndReserveStock(request.getItems(), order.getCustomer().getId());
+        // Cannot create dispatch if order already dispatched or delivered
+        if (order.getStatus() == SalesOrder.OrderStatus.DISPATCHED ||
+            order.getStatus() == SalesOrder.OrderStatus.COMPLETED) {
+            throw new IllegalStateException("Cannot create dispatch: order is already " + order.getStatus());
+        }
+
+        // Verify and atomically reserve stock (row-level lock) before creating dispatch
+        reserveStockForDispatch(request.getItems());
 
         Dispatch dispatch = Dispatch.builder()
                 .dispatchNumber(generateDispatchNumber())
@@ -154,7 +164,8 @@ public class DispatchService {
                 SalesOrder order = dispatch.getOrder();
                 if (order.getStatus() == SalesOrder.OrderStatus.CREATED ||
                     order.getStatus() == SalesOrder.OrderStatus.CONFIRMED ||
-                    order.getStatus() == SalesOrder.OrderStatus.PARTIALLY_PAID) {
+                    order.getStatus() == SalesOrder.OrderStatus.PARTIALLY_PAID ||
+                    order.getStatus() == SalesOrder.OrderStatus.PAID) {
                     order.setStatus(SalesOrder.OrderStatus.DISPATCHED);
                     orderRepository.save(order);
                 }
@@ -165,7 +176,10 @@ public class DispatchService {
         if (status == Dispatch.DispatchStatus.DELIVERED) {
             if (dispatch.getOrder() != null) {
                 SalesOrder order = dispatch.getOrder();
-                order.setStatus(SalesOrder.OrderStatus.COMPLETED);
+                // Only mark as COMPLETED if fully paid (or no balance)
+                if (order.getBalanceAmount().compareTo(BigDecimal.ZERO) <= 0) {
+                    order.setStatus(SalesOrder.OrderStatus.COMPLETED);
+                }
                 orderRepository.save(order);
             }
         }
@@ -216,16 +230,29 @@ public class DispatchService {
                 .orElseThrow(() -> new ResourceNotFoundException("Dispatch", "id", id));
     }
 
-    private void verifyAndReserveStock(List<CreateDispatchRequest.DispatchItemRequest> items, Long customerId) {
+    private void reserveStockForDispatch(List<CreateDispatchRequest.DispatchItemRequest> items) {
+        // Group requests by (productId, locationId) to lock each row only once, in a consistent order
+        // to avoid deadlocks
+        Map<String, Long> requested = new TreeMap<>();
         for (CreateDispatchRequest.DispatchItemRequest item : items) {
-            Long available = stockRepository.findAvailableStockForProduct(item.getProductId())
-                    .stream()
-                    .mapToLong(s -> s.getQuantityBricks())
-                    .sum();
-            if (available < item.getQuantityBricks()) {
-                throw new IllegalStateException(
-                        String.format("Insufficient stock for product %d: available=%d, requested=%d",
-                                item.getProductId(), available, item.getQuantityBricks()));
+            String key = item.getProductId() + "-" + item.getLocationId();
+            requested.merge(key, item.getQuantityBricks(), Long::sum);
+        }
+
+        for (Map.Entry<String, Long> entry : requested.entrySet()) {
+            String[] parts = entry.getKey().split("-");
+            Long productId = Long.valueOf(parts[0]);
+            Long locationId = Long.valueOf(parts[1]);
+            long needed = entry.getValue();
+
+            InventoryStock stock = stockRepository.findByProductIdAndLocationIdForUpdate(productId, locationId)
+                    .orElseThrow(() -> new IllegalStateException(
+                            String.format("No stock record found for product %d at location %d", productId, locationId)));
+
+            if (stock.getQuantityBricks() < needed) {
+                throw new IllegalStateException(String.format(
+                        "Insufficient stock for product %d at location %d: available=%d, requested=%d",
+                        productId, locationId, stock.getQuantityBricks(), needed));
             }
         }
     }
@@ -292,6 +319,7 @@ public class DispatchService {
                 .orderId(d.getOrder() != null ? d.getOrder().getId() : null)
                 .orderNumber(d.getOrder() != null ? d.getOrder().getOrderNumber() : null)
                 .customerId(d.getCustomer() != null ? d.getCustomer().getId() : null)
+                .customerCode(d.getCustomer() != null ? d.getCustomer().getCustomerCode() : null)
                 .customerName(d.getCustomer() != null ? d.getCustomer().getName() : null)
                 .dispatchDate(d.getDispatchDate())
                 .vehicleId(d.getVehicle() != null ? d.getVehicle().getId() : null)
