@@ -12,6 +12,7 @@
 -- Run this to clear test data while keeping authentication setup intact.
 -- Uses SET session_replication_role = 'replica' to temporarily disable FK checks.
 -- Uses dynamic SQL to only truncate tables that exist.
+-- Re-initializes coal_stock with a default record since it's a singleton table.
 -- ==============================================================================
 
 -- Disable FK checks temporarily (PostgreSQL specific)
@@ -67,6 +68,16 @@ END $$;
 
 -- Re-enable FK checks
 SET session_replication_role = 'origin';
+
+-- Re-initialize coal_stock with default record (id=1) since it's a singleton table
+-- The CoalStockService expects a record with id=1 to exist
+INSERT INTO coal_stock (id, opening_stock_tons, total_purchased_tons, total_consumed_tons, closing_stock_tons)
+VALUES (1, 0, 0, 0, 0)
+ON CONFLICT (id) DO UPDATE SET
+    opening_stock_tons = 0,
+    total_purchased_tons = 0,
+    total_consumed_tons = 0,
+    closing_stock_tons = 0;
 
 -- Verify auth tables are preserved
 DO $$

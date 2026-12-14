@@ -158,6 +158,8 @@ public class ProductionOutputService {
                 .location(location)
                 .transactionType(TransactionType.STOCK_IN)
                 .quantityBricks(quantityBricks)
+                .quantityDelta(quantityBricks)
+                .balanceAfter(newQty)
                 .notes(notes)
                 .build();
         transactionRepository.save(tx);

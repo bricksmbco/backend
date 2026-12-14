@@ -58,7 +58,7 @@ public class ProductionBatch extends BaseEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "current_stage", nullable = false, length = 30)
     @Builder.Default
-    private ProductionStage currentStage = ProductionStage.RAW_PRODUCTION;
+    private ProductionStage currentStage = ProductionStage.RAW;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
@@ -69,7 +69,50 @@ public class ProductionBatch extends BaseEntity {
     private String remarks;
 
     public enum ProductionStage {
-        RAW_PRODUCTION, DRYING, KILN_LOADING, FIRING, COOLING, SORTING, COMPLETED
+        RAW, DRYING, LOADING, FIRING, COOLING, UNLOADING, SORTING, COMPLETED
+    }
+
+    /**
+     * Single source of truth for allowed stage transitions.
+     * Mirrors the physical production flow in the kiln.
+     * CANCELLED is handled via BatchStatus, not ProductionStage.
+     */
+    public static boolean canTransition(ProductionStage from, ProductionStage to) {
+        if (from == ProductionStage.RAW) {
+            return to == ProductionStage.DRYING
+                || to == ProductionStage.COMPLETED; // allow direct complete for testing
+        }
+        if (from == ProductionStage.DRYING) {
+            return to == ProductionStage.LOADING
+                || to == ProductionStage.RAW // rework
+                || to == ProductionStage.COMPLETED;
+        }
+        if (from == ProductionStage.LOADING) {
+            return to == ProductionStage.FIRING
+                || to == ProductionStage.DRYING // rework
+                || to == ProductionStage.COMPLETED;
+        }
+        if (from == ProductionStage.FIRING) {
+            return to == ProductionStage.COOLING
+                || to == ProductionStage.LOADING // rework
+                || to == ProductionStage.COMPLETED;
+        }
+        if (from == ProductionStage.COOLING) {
+            return to == ProductionStage.UNLOADING
+                || to == ProductionStage.FIRING // rework
+                || to == ProductionStage.COMPLETED;
+        }
+        if (from == ProductionStage.UNLOADING) {
+            return to == ProductionStage.SORTING
+                || to == ProductionStage.COOLING // rework
+                || to == ProductionStage.COMPLETED;
+        }
+        if (from == ProductionStage.SORTING) {
+            return to == ProductionStage.COMPLETED
+                || to == ProductionStage.UNLOADING; // rework
+        }
+        // COMPLETED is terminal
+        return false;
     }
 
     public enum BatchStatus {

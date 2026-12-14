@@ -93,6 +93,8 @@ public class InventoryStockService {
                 .location(location)
                 .transactionType(type)
                 .quantityBricks(Math.abs(quantityDelta))
+                .quantityDelta(quantityDelta)
+                .balanceAfter(newQty)
                 .notes(reason != null ? reason : "")
                 .build();
         transactionRepository.save(tx);
@@ -128,6 +130,8 @@ public class InventoryStockService {
                 .location(location)
                 .transactionType(TransactionType.ADJUSTMENT)
                 .quantityBricks(quantityBricks)
+                .quantityDelta(quantityBricks)
+                .balanceAfter(quantityBricks)
                 .notes(notes != null ? notes : "Initial stock")
                 .build();
         transactionRepository.save(tx);
