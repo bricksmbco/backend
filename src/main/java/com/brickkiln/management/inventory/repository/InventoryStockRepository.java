@@ -25,7 +25,8 @@ public interface InventoryStockRepository extends JpaRepository<InventoryStock, 
     @Query("SELECT s FROM InventoryStock s WHERE s.product.id = :productId AND s.location.id = :locationId")
     Optional<InventoryStock> findByProductIdAndLocationIdForUpdate(@Param("productId") Long productId, @Param("locationId") Long locationId);
 
-    Optional<InventoryStock> findByProductIdAndLocationId(Long productId, Long locationId);
+    @Query("SELECT s FROM InventoryStock s WHERE s.product.id = :productId AND s.location.id = :locationId")
+    Optional<InventoryStock> findByProductIdAndLocationId(@Param("productId") Long productId, @Param("locationId") Long locationId);
 
     @Query("SELECT s FROM InventoryStock s LEFT JOIN FETCH s.product LEFT JOIN FETCH s.location WHERE s.product.id = :productId")
     List<InventoryStock> findByProductId(@Param("productId") Long productId);

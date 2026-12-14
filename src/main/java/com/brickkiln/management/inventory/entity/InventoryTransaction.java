@@ -48,4 +48,11 @@ public class InventoryTransaction extends BaseEntity {
 
     @Column(name = "notes", length = 500)
     private String notes;
+
+    // Frontend compatibility fields (not persisted)
+    @Transient
+    public String getProductName() { return product != null ? product.getName() : null; }
+
+    @Transient
+    public String getLocationName() { return location != null ? location.getName() : null; }
 }
