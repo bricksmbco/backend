@@ -36,6 +36,10 @@ public class Dispatch extends BaseEntity {
     @JoinColumn(name = "vehicle_id")
     private Vehicle vehicle;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "driver_id")
+    private com.brickkiln.management.driver.entity.Driver driver;
+
     @Column(name = "driver_name", length = 100)
     private String driverName;
 

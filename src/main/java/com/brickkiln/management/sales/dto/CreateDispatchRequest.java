@@ -26,6 +26,7 @@ public class CreateDispatchRequest {
     private LocalDate dispatchDate;
 
     private Long vehicleId;
+    private Long driverId;
     private String driverName;
     private String loadingLocation;
     private String destination;

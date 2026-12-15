@@ -34,7 +34,7 @@ public class Vehicle extends BaseEntity {
     private boolean active = true;
 
     public enum VehicleType {
-        TRACTOR, TRUCK, TEMPO, OTHER
+        TRACTOR, TRUCK, TEMPO, OTHER, JCB, MINI_TRACTOR, BULLDOZER, EXCAVATOR
     }
 
     public enum FuelType {

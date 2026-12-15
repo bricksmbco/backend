@@ -41,6 +41,7 @@ public class DispatchService {
     private final DispatchRepository dispatchRepository;
     private final SalesOrderRepository orderRepository;
     private final VehicleRepository vehicleRepository;
+    private final com.brickkiln.management.driver.repository.DriverRepository driverRepository;
     private final ProductRepository productRepository;
     private final InventoryLocationRepository locationRepository;
     private final InventoryStockRepository stockRepository;
@@ -110,7 +111,6 @@ public class DispatchService {
                 .order(order)
                 .customer(order.getCustomer())
                 .dispatchDate(request.getDispatchDate())
-                .driverName(request.getDriverName())
                 .loadingLocation(request.getLoadingLocation())
                 .destination(request.getDestination())
                 .status(Dispatch.DispatchStatus.PLANNED)
@@ -122,6 +122,15 @@ public class DispatchService {
             Vehicle vehicle = vehicleRepository.findById(request.getVehicleId())
                     .orElseThrow(() -> new ResourceNotFoundException("Vehicle", "id", request.getVehicleId()));
             dispatch.setVehicle(vehicle);
+        }
+
+        if (request.getDriverId() != null) {
+            com.brickkiln.management.driver.entity.Driver drv = driverRepository.findById(request.getDriverId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Driver", "id", request.getDriverId()));
+            dispatch.setDriver(drv);
+            dispatch.setDriverName(drv.getName());
+        } else {
+            dispatch.setDriverName(request.getDriverName());
         }
 
         for (CreateDispatchRequest.DispatchItemRequest itemReq : request.getItems()) {
