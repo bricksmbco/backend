@@ -31,6 +31,8 @@ public class DispatchResponse {
     private String remarks;
     private List<DispatchItemDto> items;
     private Long totalBricks;
+    /** Legal next statuses from the current one (empty for terminal states). */
+    private List<Dispatch.DispatchStatus> allowedStatuses;
     private LocalDate createdAt;
     private LocalDate updatedAt;
 }

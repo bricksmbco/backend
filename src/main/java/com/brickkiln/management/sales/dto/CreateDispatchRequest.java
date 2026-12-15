@@ -1,5 +1,6 @@
 package com.brickkiln.management.sales.dto;
 
+import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
@@ -43,6 +44,7 @@ public class CreateDispatchRequest {
         @NotNull(message = "Quantity in bricks is required")
         @Positive(message = "Quantity must be positive")
         private Long quantityBricks;
+        @DecimalMin(value = "0", message = "Trolley quantity cannot be negative")
         private BigDecimal quantityTrolleys;
         @NotNull(message = "Location ID is required")
         private Long locationId;

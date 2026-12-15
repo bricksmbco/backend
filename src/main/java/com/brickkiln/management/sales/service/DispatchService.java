@@ -47,7 +47,7 @@ public class DispatchService {
 
     @Transactional(readOnly = true)
     public PagedResponse<DispatchResponse> list(Pageable pageable) {
-        Page<Dispatch> page = dispatchRepository.findAll(pageable);
+        Page<Dispatch> page = dispatchRepository.findPageWithDetails(pageable);
         return new PagedResponse<>(
                 page.getContent().stream().map(this::toResponse).collect(Collectors.toList()),
                 page.getNumber(), page.getSize(), page.getTotalElements(),
@@ -146,18 +146,31 @@ public class DispatchService {
     }
 
     @Transactional
-    public DispatchResponse updateStatus(Long id, Dispatch.DispatchStatus status) {
+    public DispatchResponse updateStatus(Long id, String status, Long vehicleId) {
         Dispatch dispatch = getByIdInternal(id);
-
-        if (!canTransition(dispatch.getStatus(), status)) {
-            throw new IllegalStateException(
-                    "Cannot transition from " + dispatch.getStatus() + " to " + status);
+        Dispatch.DispatchStatus target;
+        try {
+            target = Dispatch.DispatchStatus.from(status);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException("Invalid dispatch status: " + status);
         }
 
-        dispatch.setStatus(status);
+        if (!Dispatch.DispatchStatus.canTransition(dispatch.getStatus(), target)) {
+            throw new IllegalStateException(
+                    "Cannot transition from " + dispatch.getStatus() + " to " + target);
+        }
+
+        // Optionally assign a vehicle (used when moving to LOADING)
+        if (vehicleId != null) {
+            Vehicle vehicle = vehicleRepository.findById(vehicleId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Vehicle", "id", vehicleId));
+            dispatch.setVehicle(vehicle);
+        }
+
+        dispatch.setStatus(target);
 
         // When dispatching, deduct inventory
-        if (status == Dispatch.DispatchStatus.DISPATCHED) {
+        if (target == Dispatch.DispatchStatus.DISPATCHED) {
             deductInventory(dispatch);
             // Update parent order status
             if (dispatch.getOrder() != null) {
@@ -173,7 +186,7 @@ public class DispatchService {
         }
 
         // When delivered, mark order as completed
-        if (status == Dispatch.DispatchStatus.DELIVERED) {
+        if (target == Dispatch.DispatchStatus.DELIVERED) {
             if (dispatch.getOrder() != null) {
                 SalesOrder order = dispatch.getOrder();
                 // Only mark as COMPLETED if fully paid (or no balance)
@@ -185,7 +198,7 @@ public class DispatchService {
         }
 
         // When cancelling, restore inventory
-        if (status == Dispatch.DispatchStatus.CANCELLED) {
+        if (target == Dispatch.DispatchStatus.CANCELLED) {
             restoreInventory(dispatch);
             if (dispatch.getOrder() != null) {
                 SalesOrder order = dispatch.getOrder();
@@ -197,7 +210,7 @@ public class DispatchService {
         }
 
         dispatch = dispatchRepository.save(dispatch);
-        log.info("Updated dispatch {} status to {}", dispatch.getDispatchNumber(), status);
+        log.info("Updated dispatch {} status to {}", dispatch.getDispatchNumber(), target);
         return toResponse(dispatch);
     }
 
@@ -280,15 +293,6 @@ public class DispatchService {
         }
     }
 
-    private boolean canTransition(Dispatch.DispatchStatus from, Dispatch.DispatchStatus to) {
-        return switch (from) {
-            case PLANNED -> to == Dispatch.DispatchStatus.LOADING || to == Dispatch.DispatchStatus.CANCELLED;
-            case LOADING -> to == Dispatch.DispatchStatus.DISPATCHED || to == Dispatch.DispatchStatus.CANCELLED;
-            case DISPATCHED -> to == Dispatch.DispatchStatus.DELIVERED;
-            default -> false;
-        };
-    }
-
     private String generateDispatchNumber() {
         String prefix = "DSP";
         String datePart = LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd"));
@@ -331,6 +335,7 @@ public class DispatchService {
                 .remarks(d.getRemarks())
                 .items(items)
                 .totalBricks(totalBricks)
+                .allowedStatuses(Dispatch.DispatchStatus.nextStatuses(d.getStatus()))
                 .createdAt(d.getCreatedAt() != null ? d.getCreatedAt().toLocalDate() : null)
                 .updatedAt(d.getUpdatedAt() != null ? d.getUpdatedAt().toLocalDate() : null)
                 .build();

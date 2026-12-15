@@ -3,6 +3,7 @@ package com.brickkiln.management.sales.repository;
 import com.brickkiln.management.sales.entity.Dispatch;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -13,6 +14,15 @@ import java.util.Optional;
 
 @Repository
 public interface DispatchRepository extends JpaRepository<Dispatch, Long> {
+
+    /**
+     * Paged fetch that also loads order, customer, vehicle and line items (with their
+     * product/location) in a single batch of JOIN FETCH queries, avoiding the N+1 that a
+     * plain {@code findAll(pageable)} causes when the response mapper touches lazy associations.
+     */
+    @EntityGraph(attributePaths = {"order", "customer", "vehicle", "items.product", "items.location"})
+    @Query("SELECT d FROM Dispatch d")
+    Page<Dispatch> findPageWithDetails(Pageable pageable);
 
     Optional<Dispatch> findByDispatchNumber(String dispatchNumber);
 

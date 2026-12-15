@@ -2,8 +2,9 @@ package com.brickkiln.management.sales.controller;
 
 import com.brickkiln.management.common.ApiResponse;
 import com.brickkiln.management.common.PagedResponse;
-import com.brickkiln.management.sales.dto.DispatchItemDto;
+import com.brickkiln.management.sales.dto.CreateDispatchRequest;
 import com.brickkiln.management.sales.dto.DispatchResponse;
+import com.brickkiln.management.sales.dto.UpdateDispatchStatusRequest;
 import com.brickkiln.management.sales.entity.Dispatch;
 import com.brickkiln.management.sales.service.DispatchService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -16,10 +17,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.util.List;
-import java.util.Map;
 
 @RestController
 @RequestMapping("/api/dispatches")
@@ -78,35 +76,8 @@ public class DispatchController {
     @Operation(summary = "Create a new dispatch")
     @PreAuthorize("hasAuthority('DISPATCH_CREATE')")
     @PostMapping
-    public ResponseEntity<ApiResponse<DispatchResponse>> create(@Valid @RequestBody Map<String, Object> body) {
-        // Accept flexible JSON and map to request
-        var req = com.brickkiln.management.sales.dto.CreateDispatchRequest.builder()
-                .orderId(((Number) body.get("orderId")).longValue())
-                .dispatchDate(LocalDate.parse(body.get("dispatchDate").toString()))
-                .vehicleId(body.get("vehicleId") != null ? ((Number) body.get("vehicleId")).longValue() : null)
-                .driverName(body.get("driverName") != null ? body.get("driverName").toString() : null)
-                .loadingLocation(body.get("loadingLocation") != null ? body.get("loadingLocation").toString() : null)
-                .destination(body.get("destination") != null ? body.get("destination").toString() : null)
-                .remarks(body.get("remarks") != null ? body.get("remarks").toString() : null)
-                .build();
-
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> items = (List<Map<String, Object>>) body.get("items");
-        if (items == null || items.isEmpty()) {
-            throw new IllegalArgumentException("Dispatch items are required");
-        }
-        java.util.ArrayList<com.brickkiln.management.sales.dto.CreateDispatchRequest.DispatchItemRequest> itemReqs = new java.util.ArrayList<>();
-        for (Map<String, Object> it : items) {
-            itemReqs.add(com.brickkiln.management.sales.dto.CreateDispatchRequest.DispatchItemRequest.builder()
-                    .productId(((Number) it.get("productId")).longValue())
-                    .quantityBricks(((Number) it.get("quantityBricks")).longValue())
-                    .quantityTrolleys(it.get("quantityTrolleys") != null ? new BigDecimal(it.get("quantityTrolleys").toString()) : null)
-                    .locationId(((Number) it.get("locationId")).longValue())
-                    .build());
-        }
-        req.setItems(itemReqs);
-
-        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success(dispatchService.create(req)));
+    public ResponseEntity<ApiResponse<DispatchResponse>> create(@Valid @RequestBody CreateDispatchRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.success(dispatchService.create(request)));
     }
 
     @Operation(summary = "Update dispatch status")
@@ -114,9 +85,9 @@ public class DispatchController {
     @PatchMapping("/{id}/status")
     public ResponseEntity<ApiResponse<DispatchResponse>> updateStatus(
             @PathVariable Long id,
-            @RequestBody Map<String, String> body) {
-        Dispatch.DispatchStatus status = Dispatch.DispatchStatus.valueOf(body.get("status"));
-        return ResponseEntity.ok(ApiResponse.success(dispatchService.updateStatus(id, status)));
+            @Valid @RequestBody UpdateDispatchStatusRequest request) {
+        return ResponseEntity.ok(ApiResponse.success(
+                dispatchService.updateStatus(id, request.getStatus(), request.getVehicleId())));
     }
 
     @Operation(summary = "Delete a dispatch (PLANNED only)")

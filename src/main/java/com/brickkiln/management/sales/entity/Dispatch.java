@@ -9,7 +9,9 @@ import lombok.*;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.stream.Collectors;
 
 @Entity
 @Table(name = "dispatches")
@@ -56,6 +58,29 @@ public class Dispatch extends BaseEntity {
     private List<DispatchItem> items = new ArrayList<>();
 
     public enum DispatchStatus {
-        PLANNED, LOADING, DISPATCHED, DELIVERED, CANCELLED
+        PLANNED, LOADING, DISPATCHED, DELIVERED, CANCELLED;
+
+        /** Case-insensitive lookup so API consumers can send "dispatched", "DISPATCHED" etc. */
+        public static DispatchStatus from(String raw) {
+            return valueOf(raw.trim().toUpperCase());
+        }
+
+        /** All legal successor statuses from the given state (single source of truth). */
+        public static List<DispatchStatus> nextStatuses(DispatchStatus from) {
+            return Arrays.stream(values())
+                    .filter(t -> !t.equals(from))
+                    .filter(t -> canTransition(from, t))
+                    .collect(Collectors.toList());
+        }
+
+        /** Whether a direct transition from one status to another is legal. */
+        public static boolean canTransition(DispatchStatus from, DispatchStatus to) {
+            return switch (from) {
+                case PLANNED -> to == LOADING || to == CANCELLED;
+                case LOADING -> to == DISPATCHED || to == CANCELLED;
+                case DISPATCHED -> to == DELIVERED;
+                default -> false;
+            };
+        }
     }
 }
