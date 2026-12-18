@@ -3,7 +3,10 @@ package com.brickkiln.management.driver.service;
 import com.brickkiln.management.common.PagedResponse;
 import com.brickkiln.management.driver.entity.Driver;
 import com.brickkiln.management.driver.repository.DriverRepository;
+import com.brickkiln.management.exception.BusinessException;
+import com.brickkiln.management.exception.DuplicateResourceException;
 import com.brickkiln.management.exception.ResourceNotFoundException;
+import com.brickkiln.management.sales.repository.DispatchRepository;
 import com.brickkiln.management.vehicle.entity.Vehicle;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -20,6 +23,7 @@ import java.util.List;
 public class DriverService {
 
     private final DriverRepository repository;
+    private final DispatchRepository dispatchRepository;
 
     @Transactional(readOnly = true)
     public PagedResponse<Driver> listAll(Pageable pageable) {
@@ -50,6 +54,9 @@ public class DriverService {
         if (driver.getDriverCode() == null || driver.getDriverCode().isBlank()) {
             driver.setDriverCode(generateDriverCode());
         }
+        if (repository.findByDriverCode(driver.getDriverCode()).isPresent()) {
+            throw new DuplicateResourceException("Driver", "driverCode", driver.getDriverCode());
+        }
         log.info("Creating driver {} ({})", driver.getName(), driver.getDriverCode());
         return repository.save(driver);
     }
@@ -57,11 +64,19 @@ public class DriverService {
     @Transactional
     public Driver update(Long id, Driver updates) {
         Driver d = getById(id);
+        if (updates.getDriverCode() != null
+                && !updates.getDriverCode().equals(d.getDriverCode())
+                && repository.findByDriverCode(updates.getDriverCode()).isPresent()) {
+            throw new DuplicateResourceException("Driver", "driverCode", updates.getDriverCode());
+        }
         if (updates.getName() != null) d.setName(updates.getName());
         if (updates.getContactNumber() != null) d.setContactNumber(updates.getContactNumber());
         if (updates.getLicenseNumber() != null) d.setLicenseNumber(updates.getLicenseNumber());
         if (updates.getVehicleSpecialization() != null) d.setVehicleSpecialization(updates.getVehicleSpecialization());
-        if (updates.getAllowedVehicleTypes() != null) {
+        // Only replace when the client actually sends types: an omitted field
+        // arrives as the builder-default empty set and must not wipe the
+        // driver's existing allowed vehicle types.
+        if (updates.getAllowedVehicleTypes() != null && !updates.getAllowedVehicleTypes().isEmpty()) {
             d.getAllowedVehicleTypes().clear();
             d.getAllowedVehicleTypes().addAll(updates.getAllowedVehicleTypes());
         }
@@ -72,6 +87,10 @@ public class DriverService {
     @Transactional
     public void delete(Long id) {
         Driver d = getById(id);
+        if (dispatchRepository.countByDriverId(id) > 0) {
+            throw new BusinessException(
+                    "Cannot delete driver " + d.getDriverCode() + ": dispatches still reference it");
+        }
         repository.delete(d);
         log.info("Deleted driver {}", id);
     }

@@ -32,6 +32,14 @@ public interface DispatchRepository extends JpaRepository<Dispatch, Long> {
     @Query("SELECT COUNT(d) FROM Dispatch d WHERE d.order.id = :orderId")
     long countByOrderId(@Param("orderId") Long orderId);
 
+    /** Number of dispatches referencing a vehicle (blocks deleting a vehicle in use). */
+    @Query("SELECT COUNT(d) FROM Dispatch d WHERE d.vehicle.id = :vehicleId")
+    long countByVehicleId(@Param("vehicleId") Long vehicleId);
+
+    /** Number of dispatches referencing a driver (blocks deleting a driver in use). */
+    @Query("SELECT COUNT(d) FROM Dispatch d WHERE d.driver.id = :driverId")
+    long countByDriverId(@Param("driverId") Long driverId);
+
     @Query("SELECT d FROM Dispatch d WHERE d.dispatchDate BETWEEN :startDate AND :endDate")
     Page<Dispatch> findByDateRange(@Param("startDate") LocalDate startDate,
                                    @Param("endDate") LocalDate endDate,
