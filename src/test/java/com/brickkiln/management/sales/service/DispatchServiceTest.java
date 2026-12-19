@@ -133,51 +133,75 @@ class DispatchServiceTest {
     }
 
     @Test
-    void updateStatus_to_dispatched_deducts_stock_and_moves_order() {
+    void updateStatus_to_dispatched_is_stock_neutral_and_moves_order() {
+        // Stock was already reserved (deducted) when the dispatch was planned;
+        // moving LOADING -> DISPATCHED must not touch stock again.
         SalesOrder order = order(SalesOrder.OrderStatus.PAID, BigDecimal.ZERO);
         Dispatch loading = makeDispatch(Dispatch.DispatchStatus.LOADING, order, 500);
         when(dispatchRepository.findById(100L)).thenReturn(Optional.of(loading));
         when(dispatchRepository.save(any())).thenAnswer(i -> i.getArgument(0));
-        InventoryStock st = stock(2000);
+        InventoryStock st = stock(1500); // 2000 - 500 reserved at plan time
         when(stockRepository.findByProductIdAndLocationId(5L, 7L)).thenReturn(Optional.of(st));
 
         DispatchResponse resp = dispatchService.updateStatus(100L, "dispatched", null);
 
         assertEquals(Dispatch.DispatchStatus.DISPATCHED, resp.getStatus());
-        assertEquals(1500L, st.getQuantityBricks());
+        assertEquals(1500L, st.getQuantityBricks(), "DISPATCHED must not deduct stock again (already reserved at plan time)");
         ArgumentCaptor<SalesOrder> orderCap = ArgumentCaptor.forClass(SalesOrder.class);
         verify(orderRepository).save(orderCap.capture());
         assertEquals(SalesOrder.OrderStatus.DISPATCHED, orderCap.getValue().getStatus());
     }
 
     @Test
-    void updateStatus_to_delivered_completes_order_only_when_balance_zero() {
-        SalesOrder paid = order(SalesOrder.OrderStatus.DISPATCHED, BigDecimal.ZERO);
+    void updateStatus_to_delivered_completes_order_when_fully_delivered_and_paid() {
+        SalesOrder paid = order(SalesOrder.OrderStatus.DISPATCHED, BigDecimal.ZERO, 100L, 0L);
         Dispatch d = makeDispatch(Dispatch.DispatchStatus.DISPATCHED, paid, 100);
         when(dispatchRepository.findById(100L)).thenReturn(Optional.of(d));
         when(dispatchRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+        when(orderRepository.findById(1L)).thenReturn(Optional.of(paid));
 
         DispatchResponse resp = dispatchService.updateStatus(100L, "DELIVERED", null);
 
         assertEquals(SalesOrder.OrderStatus.COMPLETED, paid.getStatus());
+        assertEquals(100L, paid.getDeliveredBricks());
         assertEquals(Dispatch.DispatchStatus.DELIVERED, resp.getStatus());
         assertEquals(List.of(), resp.getAllowedStatuses());
     }
 
     @Test
     void updateStatus_to_delivered_keeps_order_open_when_balance_outstanding() {
-        SalesOrder owing = order(SalesOrder.OrderStatus.DISPATCHED, new BigDecimal("500"));
+        SalesOrder owing = order(SalesOrder.OrderStatus.DISPATCHED, new BigDecimal("500"), 100L, 0L);
         Dispatch d = makeDispatch(Dispatch.DispatchStatus.DISPATCHED, owing, 100);
         when(dispatchRepository.findById(100L)).thenReturn(Optional.of(d));
         when(dispatchRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+        when(orderRepository.findById(1L)).thenReturn(Optional.of(owing));
 
         dispatchService.updateStatus(100L, "DELIVERED", null);
 
         assertEquals(SalesOrder.OrderStatus.DISPATCHED, owing.getStatus());
+        assertEquals(100L, owing.getDeliveredBricks());
     }
 
     @Test
-    void updateStatus_cancelled_restores_stock_and_regresses_order() {
+    void updateStatus_to_delivered_partial_trip_keeps_multi_trip_order_open() {
+        // Order of 3000 bricks, first trip delivers 1500: the order must stay DISPATCHED
+        // so a second trip can be planned and delivered.
+        SalesOrder order = order(SalesOrder.OrderStatus.DISPATCHED, BigDecimal.ZERO, 3000L, 0L);
+        Dispatch d = makeDispatch(Dispatch.DispatchStatus.DISPATCHED, order, 1500);
+        when(dispatchRepository.findById(100L)).thenReturn(Optional.of(d));
+        when(dispatchRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+
+        dispatchService.updateStatus(100L, "DELIVERED", null);
+
+        assertEquals(SalesOrder.OrderStatus.DISPATCHED, order.getStatus(),
+                "1500 of 3000 delivered — the second trip must still be possible");
+        assertEquals(1500L, order.getDeliveredBricks());
+        assertEquals(1500L, order.remainingBricks());
+    }
+
+    @Test
+    void updateStatus_cancelled_restores_stock_and_keeps_order_open() {
         SalesOrder order = order(SalesOrder.OrderStatus.DISPATCHED, BigDecimal.ZERO);
         Dispatch loading = makeDispatch(Dispatch.DispatchStatus.LOADING, order, 300);
         when(dispatchRepository.findById(100L)).thenReturn(Optional.of(loading));
@@ -188,7 +212,9 @@ class DispatchServiceTest {
         dispatchService.updateStatus(100L, "CANCELLED", null);
 
         assertEquals(400L, st.getQuantityBricks());
-        assertEquals(SalesOrder.OrderStatus.CONFIRMED, order.getStatus());
+        // A cancel restores stock and frees the in-flight room, but never regresses the
+        // order: other trips of a multi-trip order may already be on the road.
+        assertEquals(SalesOrder.OrderStatus.DISPATCHED, order.getStatus());
     }
 
     @Test
@@ -223,6 +249,7 @@ class DispatchServiceTest {
 
         Dispatch planned = makeDispatch(Dispatch.DispatchStatus.PLANNED, order, 10);
         when(dispatchRepository.findById(200L)).thenReturn(Optional.of(planned));
+        when(stockRepository.findByProductIdAndLocationId(5L, 7L)).thenReturn(Optional.empty());
         dispatchService.delete(200L);
         verify(dispatchRepository).delete(planned);
     }
@@ -251,8 +278,9 @@ class DispatchServiceTest {
     void create_succeeds_and_reserves_stock_row() {
         SalesOrder order = order(SalesOrder.OrderStatus.CONFIRMED, BigDecimal.ZERO);
         when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        InventoryStock st = stock(1000);
         when(stockRepository.findByProductIdAndLocationIdForUpdate(5L, 7L))
-                .thenReturn(Optional.of(stock(1000)));
+                .thenReturn(Optional.of(st));
         Product prod5 = Product.builder().name("P5").build();
         prod5.setId(5L);
         when(productRepository.findById(5L)).thenReturn(Optional.of(prod5));
@@ -267,6 +295,43 @@ class DispatchServiceTest {
         assertEquals(Dispatch.DispatchStatus.PLANNED, resp.getStatus());
         assertEquals(2, resp.getAllowedStatuses().size());
         verify(stockRepository).findByProductIdAndLocationIdForUpdate(5L, 7L);
+        assertEquals(600L, st.getQuantityBricks(), "plan-time reservation must deduct the requested quantity");
+        verify(stockRepository).save(st);
+    }
+
+    @Test
+    void create_second_plan_cannot_double_book_same_stock() {
+        SalesOrder order = order(SalesOrder.OrderStatus.CONFIRMED, BigDecimal.ZERO);
+        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        InventoryStock st = stock(1000);
+        when(stockRepository.findByProductIdAndLocationIdForUpdate(5L, 7L))
+                .thenReturn(Optional.of(st));
+        Product prod5 = Product.builder().name("P5").build();
+        prod5.setId(5L);
+        when(productRepository.findById(5L)).thenReturn(Optional.of(prod5));
+        InventoryLocation loc7 = InventoryLocation.builder().name("L7").build();
+        loc7.setId(7L);
+        when(locationRepository.findById(7L)).thenReturn(Optional.of(loc7));
+        when(dispatchRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+
+        // First plan reserves 800; the second plan for 800 must see only 200 available.
+        dispatchService.create(request(1L, 5L, 7L, 800L));
+        assertThrows(IllegalStateException.class, () -> dispatchService.create(request(1L, 5L, 7L, 800L)));
+        assertEquals(200L, st.getQuantityBricks());
+    }
+
+    @Test
+    void delete_planned_dispatch_releases_reserved_stock() {
+        SalesOrder order = order(SalesOrder.OrderStatus.CONFIRMED, BigDecimal.ZERO);
+        Dispatch planned = makeDispatch(Dispatch.DispatchStatus.PLANNED, order, 300);
+        when(dispatchRepository.findById(200L)).thenReturn(Optional.of(planned));
+        InventoryStock st = stock(700); // 1000 - 300 reserved at plan time
+        when(stockRepository.findByProductIdAndLocationId(5L, 7L)).thenReturn(Optional.of(st));
+
+        dispatchService.delete(200L);
+
+        verify(dispatchRepository).delete(planned);
+        assertEquals(1000L, st.getQuantityBricks(), "deleting a planned dispatch must release its reservation");
     }
 
     @Test
@@ -290,7 +355,101 @@ class DispatchServiceTest {
         verify(stockRepository, times(1)).findByProductIdAndLocationIdForUpdate(5L, 7L);
     }
 
+    // Multi-trip: after the first 1500 bricks of a 3000-brick order have been delivered,
+    // the order is in DISPATCHED state and a SECOND trip for the remaining 1500 must succeed.
+    @Test
+    void create_second_trip_allowed_when_first_trip_delivered() {
+        SalesOrder order = order(SalesOrder.OrderStatus.DISPATCHED, BigDecimal.ZERO, 3000L, 1500L);
+        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        InventoryStock st = stock(1500);
+        when(stockRepository.findByProductIdAndLocationIdForUpdate(5L, 7L))
+                .thenReturn(Optional.of(st));
+        when(dispatchRepository.sumQuantityByOrderIdAndStatuses(any(), any()))
+                .thenReturn(0L); // nothing else in flight
+        Product prod5 = Product.builder().name("P5").build();
+        prod5.setId(5L);
+        when(productRepository.findById(5L)).thenReturn(Optional.of(prod5));
+        InventoryLocation loc7 = InventoryLocation.builder().name("L7").build();
+        loc7.setId(7L);
+        when(locationRepository.findById(7L)).thenReturn(Optional.of(loc7));
+        when(dispatchRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+
+        DispatchResponse resp = dispatchService.create(request(1L, 5L, 7L, 1500L));
+
+        assertEquals(1500L, resp.getTotalBricks());
+        assertEquals(Dispatch.DispatchStatus.PLANNED, resp.getStatus());
+        assertEquals(0L, st.getQuantityBricks(), "second trip reserves all remaining stock");
+        verify(stockRepository).save(st);
+    }
+
+    // A trip that would exceed the remaining room of the order is rejected even though the
+    // order is open: 3000 ordered, 1500 delivered, 500 in flight → only 1000 more allowed.
+    @Test
+    void create_rejects_trip_beyond_remaining_order_room() {
+        SalesOrder order = order(SalesOrder.OrderStatus.DISPATCHED, BigDecimal.ZERO, 3000L, 1500L);
+        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(stockRepository.findByProductIdAndLocationIdForUpdate(5L, 7L))
+                .thenReturn(Optional.of(stock(2000)));
+        when(dispatchRepository.sumQuantityByOrderIdAndStatuses(any(), any()))
+                .thenReturn(500L); // another trip already in flight
+        Product prod5 = Product.builder().name("P5").build();
+        prod5.setId(5L);
+        when(productRepository.findById(5L)).thenReturn(Optional.of(prod5));
+        InventoryLocation loc7 = InventoryLocation.builder().name("L7").build();
+        loc7.setId(7L);
+        when(locationRepository.findById(7L)).thenReturn(Optional.of(loc7));
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class,
+                () -> dispatchService.create(request(1L, 5L, 7L, 1500L)));
+        assertTrue(ex.getMessage().contains("allows only 1000 more"),
+                "room = 3000 ordered - 1500 delivered - 500 in flight; got: " + ex.getMessage());
+        verify(dispatchRepository, never()).save(any(Dispatch.class));
+    }
+
+    // A truck with capacity 1 trolley cannot be booked a 2-trolley load.
+    @Test
+    void create_rejects_load_exceeding_vehicle_capacity() {
+        SalesOrder order = order(SalesOrder.OrderStatus.CONFIRMED, BigDecimal.ZERO, 3000L, 0L);
+        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(stockRepository.findByProductIdAndLocationIdForUpdate(5L, 7L))
+                .thenReturn(Optional.of(stock(3000)));
+        Product prod5 = Product.builder().name("P5").bricksPerTrolley(1500).build();
+        prod5.setId(5L);
+        when(productRepository.findById(5L)).thenReturn(Optional.of(prod5));
+        InventoryLocation loc7 = InventoryLocation.builder().name("L7").build();
+        loc7.setId(7L);
+        when(locationRepository.findById(7L)).thenReturn(Optional.of(loc7));
+        com.brickkiln.management.vehicle.entity.Vehicle truck =
+                com.brickkiln.management.vehicle.entity.Vehicle.builder().capacityTrolleys(1).build();
+        truck.setId(77L);
+        when(vehicleRepository.findById(77L)).thenReturn(Optional.of(truck));
+
+        CreateDispatchRequest req = CreateDispatchRequest.builder()
+                .orderId(1L)
+                .dispatchDate(LocalDate.of(2026, 2, 1))
+                .vehicleId(77L)
+                .items(List.of(itemWithTrolleys(5L, 3000L, BigDecimal.valueOf(2), 7L)))
+                .build();
+
+        assertThrows(IllegalStateException.class, () -> dispatchService.create(req));
+        verify(dispatchRepository, never()).save(any(Dispatch.class));
+    }
+
+    private CreateDispatchRequest.DispatchItemRequest itemWithTrolleys(long productId, long bricks,
+                                                                       BigDecimal trolleys, long locationId) {
+        return CreateDispatchRequest.DispatchItemRequest.builder()
+                .productId(productId)
+                .quantityBricks(bricks)
+                .quantityTrolleys(trolleys)
+                .locationId(locationId)
+                .build();
+    }
+
     private SalesOrder order(SalesOrder.OrderStatus status, BigDecimal balance) {
+        return order(status, balance, 0L, 0L);
+    }
+
+    private SalesOrder order(SalesOrder.OrderStatus status, BigDecimal balance, long orderedBricks, long deliveredBricks) {
         com.brickkiln.management.customer.entity.Customer customer =
                 com.brickkiln.management.customer.entity.Customer.builder().name("C").build();
         customer.setId(9L);
@@ -300,6 +459,8 @@ class DispatchServiceTest {
                 .status(status)
                 .customer(customer)
                 .balanceAmount(balance)
+                .orderedBricks(orderedBricks)
+                .deliveredBricks(deliveredBricks)
                 .build();
         o.setId(1L);
         return o;

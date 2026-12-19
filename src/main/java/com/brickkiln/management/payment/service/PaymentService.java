@@ -57,14 +57,9 @@ public class PaymentService {
             } else {
                 throw new IllegalArgumentException("Supplier is required for OUTGOING payments");
             }
-            // Only deduct balance once — do it here, not in the paymentForPurchase block below
-            if (payment.getStatus() == Payment.PaymentStatus.COMPLETED) {
-                Supplier supplier = payment.getSupplier();
-                if (supplier != null) {
-                    supplier.setOpeningBalance(supplier.getOpeningBalance().subtract(payment.getAmount()));
-                    supplierRepository.save(supplier);
-                }
-            }
+            // Balance sync for outgoing payments is handled once, in syncSupplierBalance,
+            // after the payment is saved — every status-changing path (create, PUT, PATCH /status)
+            // routes through it so the supplier ledger cannot drift.
         } else {
             if (payment.getCustomerId() != null) {
                 Objects.requireNonNull(payment.getCustomerId(), "Customer ID must not be null");
@@ -150,6 +145,12 @@ public class PaymentService {
         }
 
         Payment savedPayment = repository.save(payment);
+
+        // Sync the supplier ledger whenever an OUTGOING payment's COMPLETED-ness changed
+        // (creating a completed one, or completing one that was pending).
+        if (isOutgoing) {
+            syncSupplierBalance(savedPayment, null);
+        }
 
         // Update order status if payment is completed on creation
         if (savedPayment.getStatus() == Payment.PaymentStatus.COMPLETED && savedPayment.getOrder() != null) {
@@ -262,16 +263,10 @@ public class PaymentService {
             assertNoOverpayment(payment.getOrder(), payment.getAmount(), payment.getId());
         }
 
-        // Update supplier balance if applicable — only on status change to COMPLETED
-        if (updates.getPurchaseId() != null &&
-            payment.getStatus() == Payment.PaymentStatus.COMPLETED &&
-            oldStatus != Payment.PaymentStatus.COMPLETED) {
-            CoalPurchase purchase = payment.getPurchase();
-            if (purchase != null && purchase.getSupplier() != null) {
-                Supplier supplier = purchase.getSupplier();
-                supplier.setOpeningBalance(supplier.getOpeningBalance().subtract(payment.getAmount()));
-                supplierRepository.save(supplier);
-            }
+        // Supplier balance sync (deduct on entry to COMPLETED, restore on exit) — one shared
+        // path for create/PUT/PATCH so the ledger cannot drift.
+        if (isOutgoing) {
+            syncSupplierBalance(payment, oldStatus);
         }
 
         Payment savedPayment = repository.save(payment);
@@ -380,6 +375,12 @@ public class PaymentService {
         payment.setStatus(status);
         Payment savedPayment = repository.save(payment);
 
+        // Supplier ledger sync (deduct on entry to COMPLETED, restore on exit) — same shared
+        // path as create/PUT so no status route can leave the supplier balance stale.
+        if (payment.getDirection() == Payment.PaymentDirection.OUTGOING) {
+            syncSupplierBalance(savedPayment, oldStatus);
+        }
+
         // Recompute the order whenever the COMPLETED total changes (in or out of COMPLETED).
         if (payment.getOrder() != null
                 && (oldStatus != Payment.PaymentStatus.COMPLETED || status != Payment.PaymentStatus.COMPLETED)) {
@@ -387,6 +388,31 @@ public class PaymentService {
         }
 
         return savedPayment;
+    }
+
+    /**
+     * Keeps the supplier's running balance in sync with this payment's COMPLETED-ness:
+     * entering COMPLETED deducts the amount; leaving it (CANCELLED/REVERSED/PENDING) restores it.
+     * No-op for payments that are not outgoing, carry no supplier, or did not change COMPLETED state.
+     * Every path that changes payment status must call this, so the ledger cannot drift.
+     */
+    private void syncSupplierBalance(Payment payment, Payment.PaymentStatus oldStatus) {
+        if (payment.getDirection() != Payment.PaymentDirection.OUTGOING || payment.getSupplier() == null) {
+            return;
+        }
+        boolean wasCompleted = oldStatus != null && oldStatus == Payment.PaymentStatus.COMPLETED;
+        boolean isCompleted = payment.getStatus() == Payment.PaymentStatus.COMPLETED;
+        if (wasCompleted == isCompleted) {
+            return;
+        }
+        Supplier supplier = payment.getSupplier();
+        BigDecimal amount = payment.getAmount() != null ? payment.getAmount() : BigDecimal.ZERO;
+        supplier.setOpeningBalance(supplier.getOpeningBalance()
+                .add(isCompleted ? amount.negate() : amount));
+        supplierRepository.save(supplier);
+        log.info("Supplier {} balance {} {} for payment {} ({})",
+                supplier.getId(), isCompleted ? "reduced by" : "restored by", amount,
+                payment.getPaymentNumber(), payment.getStatus());
     }
 
     /**
@@ -404,12 +430,19 @@ public class PaymentService {
         order.setAdvanceAmount(totalPaid);
         order.setBalanceAmount(totalAmount.subtract(totalPaid).max(BigDecimal.ZERO));
 
-        SalesOrder.OrderStatus desired =
-                (totalAmount.compareTo(BigDecimal.ZERO) > 0 && totalPaid.compareTo(totalAmount) >= 0)
-                        ? SalesOrder.OrderStatus.PAID
-                        : (totalPaid.compareTo(BigDecimal.ZERO) > 0
-                                ? SalesOrder.OrderStatus.PARTIALLY_PAID
-                                : null);
+        // When fully paid: a pre-dispatch order promotes to PAID, but an order that has already
+        // been dispatched (i.e. delivered) is closed out to COMPLETED — otherwise it would sit in
+        // DISPATCHED forever, since PAID is not a legal successor of DISPATCHED.
+        SalesOrder.OrderStatus desired;
+        if (totalAmount.compareTo(BigDecimal.ZERO) > 0 && totalPaid.compareTo(totalAmount) >= 0) {
+            desired = order.getStatus() == SalesOrder.OrderStatus.DISPATCHED
+                    ? SalesOrder.OrderStatus.COMPLETED
+                    : SalesOrder.OrderStatus.PAID;
+        } else {
+            desired = totalPaid.compareTo(BigDecimal.ZERO) > 0
+                    ? SalesOrder.OrderStatus.PARTIALLY_PAID
+                    : null;
+        }
 
         if (desired != null && SalesOrder.canTransition(order.getStatus(), desired)) {
             log.info("Order {} paid {} of {}: moving status {} -> {}.",

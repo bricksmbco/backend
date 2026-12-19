@@ -10,6 +10,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Optional;
 
 @Repository
@@ -48,9 +49,30 @@ public interface DispatchRepository extends JpaRepository<Dispatch, Long> {
     @Query("SELECT d FROM Dispatch d WHERE d.status = :status")
     Page<Dispatch> findByStatus(@Param("status") Dispatch.DispatchStatus status, Pageable pageable);
 
+    /** Count by status as a DB aggregation (KPI endpoints must not load all rows in memory). */
+    long countByStatus(Dispatch.DispatchStatus status);
+
     @Query("SELECT COUNT(d) FROM Dispatch d WHERE d.status = 'DELIVERED' " +
            "AND d.dispatchDate >= :startDate")
     long countDeliveredSince(@Param("startDate") LocalDate startDate);
+
+    /**
+     * Bricks of this order still on the road or pending: sum over dispatches in the given
+     * in-flight statuses (PLANNED/LOADING/DISPATCHED — never DELIVERED, which is booked
+     * onto order.deliveredBricks instead, and never CANCELLED).
+     */
+    @Query("SELECT COALESCE(SUM(di.quantityBricks), 0) FROM Dispatch d JOIN d.items di " +
+           "WHERE d.order.id = :orderId AND d.status IN :statuses")
+    long sumQuantityByOrderIdAndStatuses(@Param("orderId") Long orderId,
+                                         @Param("statuses") java.util.Collection<Dispatch.DispatchStatus> statuses);
+
+    /**
+     * In-flight bricks grouped per order, for the whole page at once (avoids an N+1 on the
+     * order list): returns [orderId, sum(quantityBricks)] rows.
+     */
+    @Query("SELECT d.order.id, COALESCE(SUM(di.quantityBricks), 0) FROM Dispatch d JOIN d.items di " +
+           "WHERE d.status IN :statuses GROUP BY d.order.id")
+    List<Object[]> sumQuantityGroupedByOrder(@Param("statuses") java.util.Collection<Dispatch.DispatchStatus> statuses);
 
     @Query(value = "SELECT COALESCE(SUM(di.quantity_bricks), 0) FROM dispatches d LEFT JOIN dispatch_items di ON di.dispatch_id = d.id WHERE d.status = 'DELIVERED' AND d.dispatch_date BETWEEN :start AND :end", nativeQuery = true)
     Long sumDeliveredQuantity(@Param("start") LocalDate start, @Param("end") LocalDate end);
