@@ -31,6 +31,12 @@ public class InventoryTransaction extends BaseEntity {
     @Column(name = "quantity_bricks", nullable = false)
     private Long quantityBricks; // always positive; ADJUSTMENT can be signed in notes
 
+    @Column(name = "quantity_delta", nullable = false)
+    private Long quantityDelta; // signed delta: + for STOCK_IN, - for STOCK_OUT, signed for ADJUSTMENT
+
+    @Column(name = "balance_after", nullable = false)
+    private Long balanceAfter; // running balance after this transaction
+
     @Column(name = "reference_type", length = 50)
     private String referenceType; // PRODUCTION, SALES_ORDER, MANUAL
 
@@ -42,4 +48,11 @@ public class InventoryTransaction extends BaseEntity {
 
     @Column(name = "notes", length = 500)
     private String notes;
+
+    // Frontend compatibility fields (not persisted)
+    @Transient
+    public String getProductName() { return product != null ? product.getName() : null; }
+
+    @Transient
+    public String getLocationName() { return location != null ? location.getName() : null; }
 }

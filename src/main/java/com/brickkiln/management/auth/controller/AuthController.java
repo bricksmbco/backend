@@ -20,12 +20,10 @@ public class AuthController {
 
     private final AuthService authService;
     private final JwtTokenProvider tokenProvider;
-    private final HttpServletRequest request;
 
-    public AuthController(AuthService authService, JwtTokenProvider tokenProvider, HttpServletRequest request) {
+    public AuthController(AuthService authService, JwtTokenProvider tokenProvider) {
         this.authService = authService;
         this.tokenProvider = tokenProvider;
-        this.request = request;
     }
 
     @PostMapping("/login")
@@ -37,7 +35,7 @@ public class AuthController {
 
     @GetMapping("/me")
     @Operation(summary = "Get current authenticated user profile")
-    public ResponseEntity<ApiResponse<AuthResponse>> getCurrentUser() {
+    public ResponseEntity<ApiResponse<AuthResponse>> getCurrentUser(HttpServletRequest request) {
         String authHeader = request.getHeader("Authorization");
         if (authHeader == null || !authHeader.startsWith("Bearer ")) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)

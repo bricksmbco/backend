@@ -63,7 +63,22 @@ public class ProductionBatchService {
     public ProductionBatch updateBatchStage(Long id, ProductionBatch.ProductionStage stage) {
         log.info("Updating batch {} stage to {}", id, stage);
         ProductionBatch batch = getBatchById(id);
+
+        if (!ProductionBatch.canTransition(batch.getCurrentStage(), stage)) {
+            throw new IllegalStateException(
+                String.format("Cannot transition from %s to %s", batch.getCurrentStage(), stage)
+            );
+        }
+
         batch.setCurrentStage(stage);
+
+        // Auto-update status based on stage
+        if (stage == ProductionBatch.ProductionStage.COMPLETED) {
+            batch.setStatus(ProductionBatch.BatchStatus.COMPLETED);
+        } else if (stage == ProductionBatch.ProductionStage.RAW) {
+            batch.setStatus(ProductionBatch.BatchStatus.ACTIVE);
+        }
+
         return repository.save(batch);
     }
 

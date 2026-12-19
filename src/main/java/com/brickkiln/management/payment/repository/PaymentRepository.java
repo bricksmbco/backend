@@ -50,4 +50,9 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     /** Completed payments against an order, excluding one specific payment (used when editing a payment). */
     @Query("SELECT COALESCE(SUM(p.amount), 0) FROM Payment p WHERE p.order.id = :orderId AND p.status = 'COMPLETED' AND p.id <> :excludeId")
     BigDecimal getTotalPaymentsByOrderIdExcluding(@Param("orderId") Long orderId, @Param("excludeId") Long excludeId);
+
+    /** All payments referencing the order, regardless of status (used to guard order deletion).
+     *  Explicit query: {@code orderId} is a transient flat-id field on Payment, not a persisted property. */
+    @Query("SELECT COUNT(p) FROM Payment p WHERE p.order.id = :orderId")
+    long countByOrderId(@Param("orderId") Long orderId);
 }

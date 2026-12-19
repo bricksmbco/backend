@@ -42,6 +42,33 @@ public class SalesOrder extends BaseEntity {
     @Builder.Default
     private BigDecimal balanceAmount = BigDecimal.ZERO;
 
+    /** Total bricks ordered (sum of items). Backfilled in V29; kept in sync on create. */
+    @Column(name = "ordered_bricks")
+    @Builder.Default
+    private Long orderedBricks = 0L;
+
+    /** Bricks actually delivered so far (sum over DELIVERED dispatches). V29. */
+    @Column(name = "delivered_bricks")
+    @Builder.Default
+    private Long deliveredBricks = 0L;
+
+    /**
+     * Bricks of this order still on the road or pending (PLANNED/LOADING/DISPATCHED dispatches),
+     * exposed for the UI's "remaining bricks" math. Not a column — populated by the service via
+     * {@code DispatchRepository.sumQuantityByOrderIdAndStatuses}.
+     */
+    @jakarta.persistence.Transient
+    @Builder.Default
+    private Long inFlightBricks = 0L;
+
+    /** Bricks still to be delivered, never negative (guards against V29-style drift). */
+    public long remainingBricks() {
+        long ordered = orderedBricks != null ? orderedBricks : 0L;
+        long delivered = deliveredBricks != null ? deliveredBricks : 0L;
+        long inFlight = inFlightBricks != null ? inFlightBricks : 0L;
+        return Math.max(0L, ordered - delivered - inFlight);
+    }
+
     @Column(name = "remarks", columnDefinition = "TEXT")
     private String remarks;
 

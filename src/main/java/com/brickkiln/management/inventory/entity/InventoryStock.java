@@ -31,4 +31,21 @@ public class InventoryStock extends BaseEntity {
     @Column(name = "minimum_threshold", nullable = false)
     @Builder.Default
     private Long minimumThreshold = 5000L;
+
+    // Frontend compatibility fields (not persisted)
+    @Transient
+    public Long getProductId() { return product != null ? product.getId() : null; }
+
+    @Transient
+    public String getProductName() { return product != null ? product.getName() : null; }
+
+    @Transient
+    public Long getReorderLevel() { return minimumThreshold; }
+
+    @Transient
+    public String getWarehouseLocation() { return location != null ? location.getName() : null; }
+
+    // Frontend expects 'quantity' field (uses in calculations, renderCell)
+    @Transient
+    public Long getQuantity() { return quantityBricks; }
 }

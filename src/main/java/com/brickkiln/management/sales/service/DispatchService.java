@@ -41,13 +41,14 @@ public class DispatchService {
     private final DispatchRepository dispatchRepository;
     private final SalesOrderRepository orderRepository;
     private final VehicleRepository vehicleRepository;
+    private final com.brickkiln.management.driver.repository.DriverRepository driverRepository;
     private final ProductRepository productRepository;
     private final InventoryLocationRepository locationRepository;
     private final InventoryStockRepository stockRepository;
 
     @Transactional(readOnly = true)
     public PagedResponse<DispatchResponse> list(Pageable pageable) {
-        Page<Dispatch> page = dispatchRepository.findAll(pageable);
+        Page<Dispatch> page = dispatchRepository.findPageWithDetails(pageable);
         return new PagedResponse<>(
                 page.getContent().stream().map(this::toResponse).collect(Collectors.toList()),
                 page.getNumber(), page.getSize(), page.getTotalElements(),
@@ -96,13 +97,29 @@ public class DispatchService {
             throw new IllegalStateException("Cannot dispatch a cancelled order");
         }
 
-        // Cannot create dispatch if order already dispatched or delivered
-        if (order.getStatus() == SalesOrder.OrderStatus.DISPATCHED ||
-            order.getStatus() == SalesOrder.OrderStatus.COMPLETED) {
+        // DISPATCHED is NOT terminal for multi-trip delivery: an order whose first trip has
+        // already left can take further dispatches until every ordered brick is delivered.
+        // Only a fully COMPLETED (or cancelled) order is closed to new dispatches.
+        if (order.getStatus() == SalesOrder.OrderStatus.COMPLETED) {
             throw new IllegalStateException("Cannot create dispatch: order is already " + order.getStatus());
         }
 
-        // Verify and atomically reserve stock (row-level lock) before creating dispatch
+        // A trip may not push any product beyond what the order actually ordered — the sum of
+        // this trip plus everything already planned in flight or delivered is capped per product.
+        enforceOrderQuantity(order, request.getItems());
+
+        // Resolve the vehicle (if any) and fail fast on an over-capacity load BEFORE taking the
+        // stock row locks, so a rejected plan never has to undo a reservation it already made.
+        Vehicle vehicle = null;
+        if (request.getVehicleId() != null) {
+            vehicle = vehicleRepository.findById(request.getVehicleId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Vehicle", "id", request.getVehicleId()));
+            assertVehicleCapacity(vehicle, request.getItems());
+        }
+
+        // Verify and atomically reserve stock (row-level lock) before creating dispatch.
+        // Reserving at PLANNED time is what prevents two concurrent plans from double-booking
+        // the same physical bricks; the reservation is released again on cancel/delete.
         reserveStockForDispatch(request.getItems());
 
         Dispatch dispatch = Dispatch.builder()
@@ -110,7 +127,6 @@ public class DispatchService {
                 .order(order)
                 .customer(order.getCustomer())
                 .dispatchDate(request.getDispatchDate())
-                .driverName(request.getDriverName())
                 .loadingLocation(request.getLoadingLocation())
                 .destination(request.getDestination())
                 .status(Dispatch.DispatchStatus.PLANNED)
@@ -118,10 +134,17 @@ public class DispatchService {
                 .items(new ArrayList<>())
                 .build();
 
-        if (request.getVehicleId() != null) {
-            Vehicle vehicle = vehicleRepository.findById(request.getVehicleId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Vehicle", "id", request.getVehicleId()));
+        if (vehicle != null) {
             dispatch.setVehicle(vehicle);
+        }
+
+        if (request.getDriverId() != null) {
+            com.brickkiln.management.driver.entity.Driver drv = driverRepository.findById(request.getDriverId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Driver", "id", request.getDriverId()));
+            dispatch.setDriver(drv);
+            dispatch.setDriverName(drv.getName());
+        } else {
+            dispatch.setDriverName(request.getDriverName());
         }
 
         for (CreateDispatchRequest.DispatchItemRequest itemReq : request.getItems()) {
@@ -146,20 +169,32 @@ public class DispatchService {
     }
 
     @Transactional
-    public DispatchResponse updateStatus(Long id, Dispatch.DispatchStatus status) {
+    public DispatchResponse updateStatus(Long id, String status, Long vehicleId) {
         Dispatch dispatch = getByIdInternal(id);
-
-        if (!canTransition(dispatch.getStatus(), status)) {
-            throw new IllegalStateException(
-                    "Cannot transition from " + dispatch.getStatus() + " to " + status);
+        Dispatch.DispatchStatus target;
+        try {
+            target = Dispatch.DispatchStatus.from(status);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException("Invalid dispatch status: " + status);
         }
 
-        dispatch.setStatus(status);
+        if (!Dispatch.DispatchStatus.canTransition(dispatch.getStatus(), target)) {
+            throw new IllegalStateException(
+                    "Cannot transition from " + dispatch.getStatus() + " to " + target);
+        }
 
-        // When dispatching, deduct inventory
-        if (status == Dispatch.DispatchStatus.DISPATCHED) {
-            deductInventory(dispatch);
-            // Update parent order status
+        // Optionally assign a vehicle (used when moving to LOADING)
+        if (vehicleId != null) {
+            Vehicle vehicle = vehicleRepository.findById(vehicleId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Vehicle", "id", vehicleId));
+            dispatch.setVehicle(vehicle);
+        }
+
+        dispatch.setStatus(target);
+
+        // Stock was already reserved (deducted) when the dispatch was planned, so DISPATCHED is
+        // stock-neutral — only the parent order status advances here.
+        if (target == Dispatch.DispatchStatus.DISPATCHED) {
             if (dispatch.getOrder() != null) {
                 SalesOrder order = dispatch.getOrder();
                 if (order.getStatus() == SalesOrder.OrderStatus.CREATED ||
@@ -172,32 +207,24 @@ public class DispatchService {
             }
         }
 
-        // When delivered, mark order as completed
-        if (status == Dispatch.DispatchStatus.DELIVERED) {
-            if (dispatch.getOrder() != null) {
-                SalesOrder order = dispatch.getOrder();
-                // Only mark as COMPLETED if fully paid (or no balance)
-                if (order.getBalanceAmount().compareTo(BigDecimal.ZERO) <= 0) {
-                    order.setStatus(SalesOrder.OrderStatus.COMPLETED);
-                }
-                orderRepository.save(order);
-            }
+        // When delivered, book the bricks against the order and complete it only when
+        // every ordered brick has been delivered (multi-trip orders stay open until then).
+        if (target == Dispatch.DispatchStatus.DELIVERED && dispatch.getOrder() != null) {
+            final Long orderId = dispatch.getOrder().getId();
+            SalesOrder order = orderRepository.findById(orderId)
+                    .orElseThrow(() -> new ResourceNotFoundException("SalesOrder", "id", orderId));
+            bookDelivery(order, dispatch);
         }
 
-        // When cancelling, restore inventory
-        if (status == Dispatch.DispatchStatus.CANCELLED) {
+        // When cancelling, restore inventory. The order stays in DISPATCHED: this trip's bricks
+        // go back to stock, and the remaining room (ordered - delivered - in-flight) is simply
+        // larger again. No status regression — a cancel never undoes other trips.
+        if (target == Dispatch.DispatchStatus.CANCELLED) {
             restoreInventory(dispatch);
-            if (dispatch.getOrder() != null) {
-                SalesOrder order = dispatch.getOrder();
-                if (order.getStatus() == SalesOrder.OrderStatus.DISPATCHED) {
-                    order.setStatus(SalesOrder.OrderStatus.CONFIRMED);
-                    orderRepository.save(order);
-                }
-            }
         }
 
         dispatch = dispatchRepository.save(dispatch);
-        log.info("Updated dispatch {} status to {}", dispatch.getDispatchNumber(), status);
+        log.info("Updated dispatch {} status to {}", dispatch.getDispatchNumber(), target);
         return toResponse(dispatch);
     }
 
@@ -207,15 +234,15 @@ public class DispatchService {
         if (dispatch.getStatus() != Dispatch.DispatchStatus.PLANNED) {
             throw new IllegalStateException("Can only delete PLANNED dispatches");
         }
+        // The plan reserved (deducted) stock; release it the same way a cancel would.
+        restoreInventory(dispatch);
         dispatchRepository.delete(dispatch);
         log.info("Deleted dispatch {}", id);
     }
 
     @Transactional(readOnly = true)
     public long countByStatus(Dispatch.DispatchStatus status) {
-        return dispatchRepository.findAll().stream()
-                .filter(d -> d.getStatus() == status)
-                .count();
+        return dispatchRepository.countByStatus(status);
     }
 
     @Transactional(readOnly = true)
@@ -224,6 +251,77 @@ public class DispatchService {
     }
 
     // ---- Private helpers ----
+
+    /**
+     * Per-product guard: bricks in this trip + bricks already in-flight (PLANNED/LOADING/DISPATCHED)
+     * + bricks already delivered may not exceed what the order actually ordered. This is what stops
+     * a 2-trolley order from getting a 3rd trip of 1500 bricks.
+     */
+    private void enforceOrderQuantity(SalesOrder order, List<CreateDispatchRequest.DispatchItemRequest> items) {
+        long orderedByProduct = order.getOrderedBricks() != null ? order.getOrderedBricks() : 0L;
+        long requested = totalQuantityOf(items);
+        if (orderedByProduct > 0 && requested > orderedByProduct) {
+            throw new IllegalStateException(String.format(
+                    "Cannot dispatch %d bricks: order %s has only %d bricks in total",
+                    requested, order.getOrderNumber(), orderedByProduct));
+        }
+        long alreadyDelivered = order.getDeliveredBricks() != null ? order.getDeliveredBricks() : 0L;
+        long inFlight = dispatchRepository.sumQuantityByOrderIdAndStatuses(order.getId(),
+                java.util.Set.of(Dispatch.DispatchStatus.PLANNED, Dispatch.DispatchStatus.LOADING, Dispatch.DispatchStatus.DISPATCHED));
+        if (orderedByProduct > 0 && requested > orderedByProduct - alreadyDelivered - inFlight) {
+            throw new IllegalStateException(String.format(
+                    "Cannot dispatch %d more bricks: order %s allows only %d more " +
+                    "(ordered %d, delivered %d, in flight %d)",
+                    requested, order.getOrderNumber(),
+                    Math.max(0L, orderedByProduct - alreadyDelivered - inFlight),
+                    orderedByProduct, alreadyDelivered, inFlight));
+        }
+    }
+
+    /**
+     * Book a delivered trip against the order: deliveredBricks rises. The order completes when
+     * EVERY ordered brick is delivered AND no balance remains. Orders without quantity data
+     * (pre-V29 backfill, zero-item orders) keep the money-only rule: complete at zero balance.
+     */
+    private void bookDelivery(SalesOrder order, Dispatch dispatch) {
+        order.setDeliveredBricks(
+                (order.getDeliveredBricks() != null ? order.getDeliveredBricks() : 0L) + totalQuantityOf(dispatch));
+        BigDecimal balance = order.getBalanceAmount() != null ? order.getBalanceAmount() : BigDecimal.ZERO;
+        long ordered = order.getOrderedBricks() != null ? order.getOrderedBricks() : 0L;
+        boolean fullyDelivered = ordered > 0 && order.getDeliveredBricks() >= ordered;
+        if ((ordered > 0 ? fullyDelivered : true) && balance.compareTo(BigDecimal.ZERO) <= 0) {
+            order.setStatus(SalesOrder.OrderStatus.COMPLETED);
+        }
+        orderRepository.save(order);
+    }
+
+    private long totalQuantityOf(Dispatch dispatch) {
+        return dispatch.getItems() == null ? 0L : dispatch.getItems().stream()
+                .mapToLong(i -> i.getQuantityBricks() != null ? i.getQuantityBricks() : 0L)
+                .sum();
+    }
+
+    private long totalQuantityOf(List<CreateDispatchRequest.DispatchItemRequest> items) {
+        return items == null ? 0L : items.stream()
+                .mapToLong(i -> i.getQuantityBricks() != null ? i.getQuantityBricks() : 0L)
+                .sum();
+    }
+
+    /** Fail-fast: a truck with a known trolley capacity must not be asked to carry more. */
+    private void assertVehicleCapacity(Vehicle vehicle, List<CreateDispatchRequest.DispatchItemRequest> items) {
+        if (vehicle.getCapacityTrolleys() != null) {
+            long trolleys = items.stream()
+                    .mapToLong(i -> i.getQuantityTrolleys() != null
+                            ? i.getQuantityTrolleys().setScale(0, java.math.RoundingMode.CEILING).longValue()
+                            : 0L)
+                    .sum();
+            if (trolleys > vehicle.getCapacityTrolleys()) {
+                throw new IllegalStateException(String.format(
+                        "Vehicle %s carries at most %d trolleys but this plan asks for %d",
+                        vehicle.getVehicleNumber(), vehicle.getCapacityTrolleys(), trolleys));
+            }
+        }
+    }
 
     private Dispatch getByIdInternal(Long id) {
         return dispatchRepository.findById(id)
@@ -254,18 +352,13 @@ public class DispatchService {
                         "Insufficient stock for product %d at location %d: available=%d, requested=%d",
                         productId, locationId, stock.getQuantityBricks(), needed));
             }
-        }
-    }
 
-    private void deductInventory(Dispatch dispatch) {
-        for (DispatchItem item : dispatch.getItems()) {
-            stockRepository.findByProductIdAndLocationId(item.getProduct().getId(), item.getLocation().getId())
-                    .ifPresent(stock -> {
-                        long remaining = stock.getQuantityBricks() - item.getQuantityBricks();
-                        stock.setQuantityBricks(Math.max(0, remaining));
-                        stockRepository.save(stock);
-                        log.debug("Deducted {} bricks from inventory for dispatch {}", item.getQuantityBricks(), dispatch.getDispatchNumber());
-                    });
+            // True reservation: deduct from available now so any concurrent plan sees the
+            // reduced figure. If this dispatch is later cancelled or deleted, the quantity is
+            // restored (restoreInventory), so the reservation is reversible.
+            stock.setQuantityBricks(stock.getQuantityBricks() - needed);
+            stockRepository.save(stock);
+            log.debug("Reserved {} bricks for dispatch at location {}", needed, locationId);
         }
     }
 
@@ -278,15 +371,6 @@ public class DispatchService {
                         log.debug("Restored {} bricks to inventory for cancelled dispatch {}", item.getQuantityBricks(), dispatch.getDispatchNumber());
                     });
         }
-    }
-
-    private boolean canTransition(Dispatch.DispatchStatus from, Dispatch.DispatchStatus to) {
-        return switch (from) {
-            case PLANNED -> to == Dispatch.DispatchStatus.LOADING || to == Dispatch.DispatchStatus.CANCELLED;
-            case LOADING -> to == Dispatch.DispatchStatus.DISPATCHED || to == Dispatch.DispatchStatus.CANCELLED;
-            case DISPATCHED -> to == Dispatch.DispatchStatus.DELIVERED;
-            default -> false;
-        };
     }
 
     private String generateDispatchNumber() {
@@ -331,6 +415,7 @@ public class DispatchService {
                 .remarks(d.getRemarks())
                 .items(items)
                 .totalBricks(totalBricks)
+                .allowedStatuses(Dispatch.DispatchStatus.nextStatuses(d.getStatus()))
                 .createdAt(d.getCreatedAt() != null ? d.getCreatedAt().toLocalDate() : null)
                 .updatedAt(d.getUpdatedAt() != null ? d.getUpdatedAt().toLocalDate() : null)
                 .build();

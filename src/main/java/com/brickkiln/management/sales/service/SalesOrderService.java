@@ -21,9 +21,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -34,11 +38,18 @@ public class SalesOrderService {
     private final DispatchRepository dispatchRepository;
     private final CustomerRepository customerRepository;
     private final ProductRepository productRepository;
+    private final com.brickkiln.management.payment.repository.PaymentRepository paymentRepository;
 
     @Transactional
     public SalesOrder createOrder(CreateOrderRequest request) {
         Customer customer = customerRepository.findById(request.getCustomerId())
                 .orElseThrow(() -> new ResourceNotFoundException("Customer", "id", request.getCustomerId()));
+
+        // Inactive (soft-deleted) customers must not take new orders — their ledger stays
+        // read-only so historical totals remain auditable.
+        if (!customer.isActive()) {
+            throw new IllegalStateException("Cannot create order for inactive customer " + customer.getCustomerCode());
+        }
 
         if (repository.findByOrderNumber(request.getOrderNumber()).isPresent()) {
             throw new IllegalArgumentException("Order number already exists: " + request.getOrderNumber());
@@ -52,12 +63,13 @@ public class SalesOrderService {
                 Product product = productRepository.findById(itemReq.getProductId())
                         .orElseThrow(() -> new ResourceNotFoundException("Product", "id", itemReq.getProductId()));
 
-                // amount = ratePerTrolley x trolleys, where trolleys = bricks / bricksPerTrolley
+                // Pricing is ALWAYS pro-rated by bricks, never rounded to whole trolleys:
+                //   amount = bricks × (ratePerTrolley ÷ bricksPerTrolley)
+                // A trolley carrying only 1000 of its 1500 bricks bills as 1000 bricks.
                 int bricksPerTrolley = product.getBricksPerTrolley() != null ? product.getBricksPerTrolley() : 1500;
-                BigDecimal trolleyQty = itemReq.getQuantityTrolleys() != null
-                        ? BigDecimal.valueOf(itemReq.getQuantityTrolleys().longValue())
-                        : BigDecimal.valueOf(itemReq.getQuantityBricks()).divide(BigDecimal.valueOf(bricksPerTrolley), 6, java.math.RoundingMode.HALF_UP);
-                BigDecimal amount = itemReq.getRatePerTrolley().multiply(trolleyQty);
+                BigDecimal amount = BigDecimal.valueOf(itemReq.getQuantityBricks())
+                        .multiply(itemReq.getRatePerTrolley())
+                        .divide(BigDecimal.valueOf(bricksPerTrolley), 2, RoundingMode.HALF_UP);
 
                 SalesOrderItem item = SalesOrderItem.builder()
                         .product(product)
@@ -71,14 +83,19 @@ public class SalesOrderService {
             }
         }
 
-        BigDecimal finalTotal = request.getTotalAmount() != null ? request.getTotalAmount() : total;
+        // Total is always the sum of item amounts — a client-supplied total can no longer
+        // override it (it is also the cap the payment overpayment guard checks against).
+        long orderedBricks = items.stream()
+                .mapToLong(SalesOrderItem::getQuantityBricks)
+                .sum();
         SalesOrder order = SalesOrder.builder()
                 .orderNumber(request.getOrderNumber())
                 .customer(customer)
                 .orderDate(request.getOrderDate())
-                .totalAmount(finalTotal)
-                .balanceAmount(finalTotal)
+                .totalAmount(total)
+                .balanceAmount(total)
                 .advanceAmount(BigDecimal.ZERO)
+                .orderedBricks(orderedBricks)
                 .status(SalesOrder.OrderStatus.CREATED)
                 .remarks(request.getRemarks())
                 .items(items)
@@ -87,7 +104,7 @@ public class SalesOrderService {
         // Set back-reference
         items.forEach(item -> item.setOrder(order));
 
-        log.info("Creating sales order: {} with {} items, total: {}", order.getOrderNumber(), items.size(), finalTotal);
+        log.info("Creating sales order: {} with {} items, total: {}", order.getOrderNumber(), items.size(), total);
         return repository.save(order);
     }
 
@@ -106,6 +123,7 @@ public class SalesOrderService {
     @Transactional(readOnly = true)
     public PagedResponse<SalesOrder> getAllOrders(Pageable pageable) {
         Page<SalesOrder> page = repository.findOrdersWithDetails(pageable);
+        populateInFlightBricks(page.getContent());
         return new PagedResponse<>(page.getContent(), page.getNumber(), page.getSize(),
                 page.getTotalElements(), page.getTotalPages(), page.isLast(), page.isFirst());
     }
@@ -113,6 +131,7 @@ public class SalesOrderService {
     @Transactional(readOnly = true)
     public PagedResponse<SalesOrder> getOrdersByCustomer(Long customerId, Pageable pageable) {
         Page<SalesOrder> page = repository.findByCustomerWithDetails(customerId, pageable);
+        populateInFlightBricks(page.getContent());
         return new PagedResponse<>(page.getContent(), page.getNumber(), page.getSize(),
                 page.getTotalElements(), page.getTotalPages(), page.isLast(), page.isFirst());
     }
@@ -120,6 +139,7 @@ public class SalesOrderService {
     @Transactional(readOnly = true)
     public PagedResponse<SalesOrder> getOrdersByDateRange(LocalDate startDate, LocalDate endDate, Pageable pageable) {
         Page<SalesOrder> page = repository.findByDateRangeWithDetails(startDate, endDate, pageable);
+        populateInFlightBricks(page.getContent());
         return new PagedResponse<>(page.getContent(), page.getNumber(), page.getSize(),
                 page.getTotalElements(), page.getTotalPages(), page.isLast(), page.isFirst());
     }
@@ -141,6 +161,14 @@ public class SalesOrderService {
         long dispatchCount = dispatchRepository.countByOrderId(id);
         if (dispatchCount > 0) {
             throw new IllegalStateException("Cannot delete order: it has existing dispatches.");
+        }
+
+        // Block deletion if any payment (any status) references the order — the payments table
+        // holds the financial ledger and must never be orphaned. A PARTIALLY_PAID order by
+        // definition has payments even though the status guard above does not block it.
+        long paymentCount = paymentRepository.countByOrderId(id);
+        if (paymentCount > 0) {
+            throw new IllegalStateException("Cannot delete order: it has " + paymentCount + " payment(s). Cancel/reverse them first.");
         }
 
         repository.delete(order);
@@ -166,11 +194,24 @@ public class SalesOrderService {
         Pageable pageable = org.springframework.data.domain.PageRequest.of(page, size);
         if (query != null && !query.isBlank()) {
             Page<SalesOrder> results = repository.searchWithDetails(query.trim(), pageable);
+            populateInFlightBricks(results.getContent());
             return new PagedResponse<>(results.getContent(), page, size,
                     results.getTotalElements(), results.getTotalPages(),
                     results.isLast(), results.isFirst());
         }
         return getOrdersByDateRange(from, to, pageable);
+    }
+
+    private void populateInFlightBricks(List<SalesOrder> orders) {
+        if (orders.isEmpty()) return;
+        List<Object[]> rows = dispatchRepository.sumQuantityGroupedByOrder(
+                Set.of(Dispatch.DispatchStatus.PLANNED, Dispatch.DispatchStatus.LOADING, Dispatch.DispatchStatus.DISPATCHED));
+        Map<Long, Long> inFlightMap = rows.stream().collect(Collectors.toMap(
+                r -> (Long) r[0],
+                r -> (Long) r[1],
+                Long::sum
+        ));
+        orders.forEach(o -> o.setInFlightBricks(inFlightMap.getOrDefault(o.getId(), 0L)));
     }
 
     @Transactional(readOnly = true)
